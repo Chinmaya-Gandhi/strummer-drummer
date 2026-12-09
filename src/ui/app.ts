@@ -612,7 +612,7 @@ export function startApp(jam: JamController): void {
         }
         if (step.bar >= 0 && !enteredBar) {
           enteredBar = true;
-          baseHint = s.energy === 'auto' ? 'Dig in for a bigger groove, play softly to calm it down.' : '';
+          baseHint = s.energy === 'auto' ? 'Dig in for more groove, ease off to calm it.' : '';
         }
         if (step.ending && !jam.ringingOut && jam.finaleBars === null) baseHint = 'Wrapping up…';
       }
@@ -628,7 +628,7 @@ export function startApp(jam: JamController): void {
         stopLine.classList.add('on');
         stopLine.classList.toggle('end', line.kind === 'end');
         stopBar.style.transform = `scaleX(${frac.toFixed(4)})`;
-        setHint(line.kind === 'end' ? 'Big finish coming…' : 'Quiet… the drums stop when the red line runs out. Play on to keep going.');
+        setHint(line.kind === 'end' ? 'Big finish coming…' : 'Play on, or the drums stop when the red line runs out.');
       } else {
         stopLine.classList.remove('on');
         setHint(baseHint);

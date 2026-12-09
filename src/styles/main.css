@@ -688,11 +688,6 @@ body[data-screen='jam'] .foot {
     gap: 14px;
     padding: 16px 18px;
   }
-
-  .controls .chips.scroll {
-    margin: 0 -18px;
-    padding: 2px 18px 4px;
-  }
 }
 
 /* REC and what the drummer is doing sit up in the bar while jamming. */
@@ -1129,6 +1124,64 @@ body[data-state='paused'] .stage .tempo {
   }
 }
 
+.row.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.row.inline .row-label {
+  flex: none;
+  width: 58px;
+}
+
+.row.inline + .row,
+.row + .row.inline {
+  margin-top: 0;
+}
+
+.row.inline .seg button {
+  padding: 7px 11px;
+}
+
+.split {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+}
+
+.controls .row + .row {
+  margin-top: 0;
+}
+
+.vol {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 160px;
+  font-size: 0.92rem;
+  color: var(--muted);
+}
+
+.sheet-vol {
+  padding: 10px 0 4px;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.actions .pill {
+  padding: 9px 14px;
+}
+
 .row-label svg {
   display: none;
   width: 20px;
@@ -1193,64 +1246,6 @@ body[data-state='paused'] .stage .tempo {
   .actions .pill svg {
     display: none;
   }
-}
-
-.row.inline {
-  flex-direction: row;
-  align-items: center;
-  gap: 10px;
-}
-
-.row.inline .row-label {
-  flex: none;
-  width: 58px;
-}
-
-.row.inline + .row,
-.row + .row.inline {
-  margin-top: 0;
-}
-
-.row.inline .seg button {
-  padding: 7px 11px;
-}
-
-.split {
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 20px;
-}
-
-.controls .row + .row {
-  margin-top: 0;
-}
-
-.vol {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1;
-  min-width: 160px;
-  font-size: 0.92rem;
-  color: var(--muted);
-}
-
-.sheet-vol {
-  padding: 10px 0 4px;
-  font-size: 0.95rem;
-  color: var(--text);
-}
-
-.actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.actions .pill {
-  padding: 9px 14px;
 }
 
 /* ---------- Dock: Pause, Stop, End ---------- */
@@ -1441,6 +1436,10 @@ body[data-state='paused'] .stage .tempo {
 
   .bpm {
     min-width: 92px;
+  }
+
+  .hint {
+    font-size: 0.84rem;
   }
 }
 
