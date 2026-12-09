@@ -1016,7 +1016,8 @@ body[data-state='countdown'] #btn-tap-listen {
   transform-origin: left center;
 }
 
-.stopline.end i {
+/* Not "end": that is the End buttons' group, whose rules would hide the fill. */
+.stopline.finale i {
   background: linear-gradient(90deg, #ff2d55, var(--amber));
 }
 
@@ -1295,7 +1296,7 @@ body[data-state='paused'] .stage .tempo {
   transition: background 0.15s, transform 0.1s, opacity 0.15s;
 }
 
-.end button:hover:not(:disabled) {
+.end button:hover:not(:disabled):not([aria-pressed='true']) {
   background: var(--card-2);
 }
 
@@ -1338,7 +1339,6 @@ body[data-state='paused'] .stage .tempo {
 
 /* Paused: Resume is the thing to press. */
 .pause-btn.resume {
-  flex: 1;
   background: var(--grad);
   color: #1b0f14;
   border-color: transparent;
@@ -1367,6 +1367,19 @@ body[data-state='paused'] .stage .tempo {
 
 .stop-btn:active {
   transform: scale(0.98);
+}
+
+/* A narrow phone: Resume and "Stop & listen back" side by side on one line. */
+@media (max-width: 400px) {
+  .pause-btn {
+    min-width: 104px;
+    padding-inline: 12px;
+  }
+
+  .stop-btn {
+    gap: 8px;
+    padding-inline: 12px;
+  }
 }
 
 @media (min-width: 720px) {

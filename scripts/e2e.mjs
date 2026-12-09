@@ -257,6 +257,11 @@ async function phoneJam(browser) {
   await page.click('[data-end="2"]');
   check((await page.getAttribute('[data-end="2"]', 'aria-pressed')) === 'true', 'End in 2 bars is under way');
   check(await waitFor(page, '#stopline.on', 3000), 'the red line shows');
+  await page.waitForTimeout(300);
+  const fill = await page.$eval('#stopline i', (i) => Math.round(i.getBoundingClientRect().width));
+  check(fill > 20, `the red line is drawn (${fill} px)`);
+  const pressed = await page.$eval('[data-end="2"]', (b) => getComputedStyle(b).backgroundImage);
+  check(pressed.includes('gradient'), 'the End button shows it is under way');
   await page.waitForTimeout(1500);
   await page.screenshot({ path: `${out}/${name}-8-ending.png` });
   check(await waitFor(page, 'body[data-state="saving"], body[data-state="review"]', 20000), 'the song ends by itself');

@@ -626,7 +626,7 @@ export function startApp(jam: JamController): void {
       } else if (line && line.to > now - 0.05) {
         const frac = clamp((line.to - now) / Math.max(0.1, line.to - line.from), 0, 1);
         stopLine.classList.add('on');
-        stopLine.classList.toggle('end', line.kind === 'end');
+        stopLine.classList.toggle('finale', line.kind === 'end');
         stopBar.style.transform = `scaleX(${frac.toFixed(4)})`;
         setHint(line.kind === 'end' ? 'Big finish coming…' : 'Play on, or the drums stop when the red line runs out.');
       } else {
