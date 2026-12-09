@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { GrooveClock } from '../src/audio/clock';
-import { TempoFollower, EnergyFollower, PresenceMonitor } from '../src/app/follow';
+import { TempoFollower, EnergyFollower, PresenceMonitor, fitGrid } from '../src/app/follow';
 import { Limiter, RecorderCore, WavWriter, type RecorderOptions } from '../src/audio/mixdown';
 import { Mp3Writer } from '../src/audio/mp3';
 
@@ -122,6 +122,51 @@ describe('TempoFollower', () => {
   it('stays put with sloppy timing', () => {
     const { period } = simulate(() => 0.5, 40, 0.012);
     expect(Math.abs(period - 0.5)).toBeLessThan(0.004);
+  });
+});
+
+describe('fitGrid', () => {
+  // Strums every 8th at the true tempo, landing on "1" at t0 + phase.
+  const strums = (period: number, phase: number, eighths: number, jitter = 0, swing = 0.5) => {
+    let seed = 11;
+    const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2;
+    const out: number[] = [];
+    for (let k = -eighths; k < 0; k++) {
+      const beat = Math.floor(k / 2);
+      const pos = k % 2 === 0 ? 0 : swing;
+      out.push(10 + phase + (beat + pos) * period + jitter * rand());
+    }
+    return out;
+  };
+
+  it('finds the phase and tempo error of a slightly fast lock', () => {
+    // As seen live: locked 0.27% short, with "1" 9 ms late by the entry.
+    const fit = fitGrid(strums(0.53571, 0.009, 20, 0.003), 10, 0.53425)!;
+    expect(fit).not.toBeNull();
+    expect(Math.abs(fit.offset - 0.009)).toBeLessThan(0.002);
+    expect(Math.abs(fit.period - 0.53571)).toBeLessThan(0.0008);
+  });
+
+  it('ignores stray strums', () => {
+    const s = strums(0.5, -0.01, 16, 0.002);
+    s.push(10 - 2.31, 10 - 1.07, 10 - 0.66);
+    s.sort((a, b) => a - b);
+    const fit = fitGrid(s, 10, 0.5)!;
+    expect(fit.offset).toBeCloseTo(-0.01, 2);
+    expect(Math.abs(fit.period - 0.5)).toBeLessThan(0.001);
+  });
+
+  it('counts only the beats when the 8ths swing', () => {
+    const fit = fitGrid(strums(0.5, 0, 24, 0, 0.62), 10, 0.5, true)!;
+    expect(Math.abs(fit.offset)).toBeLessThan(0.001);
+    expect(Math.abs(fit.period - 0.5)).toBeLessThan(0.0005);
+  });
+
+  it('needs enough strums over enough beats', () => {
+    expect(fitGrid(strums(0.5, 0, 6), 10, 0.5)).toBeNull();
+    // Plenty of strums (doubled), but all within three beats.
+    const packed = strums(0.5, 0, 7);
+    expect(fitGrid([...packed, ...packed.map((t) => t + 0.004)].sort((a, b) => a - b), 10, 0.5)).toBeNull();
   });
 });
 

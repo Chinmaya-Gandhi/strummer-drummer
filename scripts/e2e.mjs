@@ -7,7 +7,7 @@
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { renderStrums } from './lib/guitar.mjs';
+import { PATTERNS, renderStrums } from './lib/guitar.mjs';
 import { readWav, writeWav16 } from './lib/wav.mjs';
 
 const url = process.argv[2] ?? 'https://chinmaya-gandhi.github.io/strummer-drummer/';
@@ -15,7 +15,7 @@ const out = resolve('test-output/e2e');
 mkdirSync(out, { recursive: true });
 const BPM = 112;
 
-const guitar = renderStrums({ bpm: BPM, bars: 40, pattern: 'folk', sampleRate: 48000, startDelay: 0.5, level: 0.3, seed: 3 });
+const guitar = renderStrums({ bpm: BPM, bars: 40, pattern: PATTERNS.folk, sampleRate: 48000, startDelay: 0.5, level: 0.3, seed: 3 });
 const wavPath = resolve(out, 'fake-mic-guitar.wav');
 writeFileSync(wavPath, writeWav16([guitar.audio], guitar.sampleRate));
 

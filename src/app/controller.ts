@@ -6,7 +6,7 @@ import { AudioEngine } from '../audio/engine';
 import { GrooveClock } from '../audio/clock';
 import type { StepInfo } from '../audio/scheduler';
 import type { RecFormat, RecordedTrack, RecTracks } from '../audio/mixdown';
-import { EnergyFollower, PresenceMonitor, TempoFollower, median } from './follow';
+import { EnergyFollower, PresenceMonitor, TempoFollower, fitGrid, median } from './follow';
 import { saveSettings, type Settings } from '../settings';
 
 export type JamState = 'idle' | 'starting' | 'listening' | 'playing' | 'saving' | 'review';
@@ -55,6 +55,9 @@ export class JamController {
   private beats: { time: number; period: number }[] = [];
   private steps: StepInfo[] = [];
   private taps: number[] = [];
+  /** Strums of this listening round, kept until the drums' first "1". */
+  private strums: { time: number; rel: number }[] = [];
+  private refinePending = false;
   private presenceLog: { tonal: number; rms: number }[] = [];
   private unlisten: (() => void) | null = null;
   private wakeLock: WakeLockSentinel | null = null;
@@ -143,6 +146,8 @@ export class JamController {
     this.firstStrumThisRound = null;
     this.listenStart = this.engine.ctx?.currentTime ?? 0;
     this.taps = [];
+    this.strums = [];
+    this.refinePending = false;
     this.presenceLog = [];
     this.engine.setMode('listen');
     this.setState('listening');
@@ -191,6 +196,10 @@ export class JamController {
           break;
         case 'onset':
           this.onOnset(e.onset.rel);
+          if (this.state === 'listening' || this.refinePending) {
+            this.strums.push({ time: e.onset.time, rel: e.onset.rel });
+            while (this.strums.length && this.strums[0].time < e.onset.time - 8) this.strums.shift();
+          }
           if (this.state === 'listening') {
             this.firstOnset ??= e.onset.time;
             this.firstStrumThisRound ??= e.onset.time;
@@ -267,6 +276,8 @@ export class JamController {
       time: entry - period,
     });
     this.drummer = drummer;
+    // Taps set the grid on purpose; a found lock is refined just before "1".
+    this.refinePending = !tapped;
     this.follower = new TempoFollower(period);
     this.presence = lock.guitarTonal > 1e-6 ? new PresenceMonitor(lock.guitarTonal, lock.guitarRms) : null;
     this.energy = new EnergyFollower(intensity);
@@ -307,6 +318,7 @@ export class JamController {
     const c = this.clock;
     const ctx = this.engine.ctx;
     if (!d || !c || !ctx || bar < 0) return;
+    if (bar === 0 && this.refinePending) this.refineEntry(c);
 
     if (this.settings.follow && this.follower && bar >= 1 && c.pendingPeriod === null) {
       const corr = this.follower.barEnd(c.period, c.bpb);
@@ -333,6 +345,26 @@ export class JamController {
         if (!d.endingPending && !d.inEnding) d.requestEnding();
       } else if (quiet === 0 && d.endingPending) d.cancelEnding();
     }
+  }
+
+  /**
+   * Just before the drums' first "1": lines the grid up with every strum heard
+   * so far. None of them followed the drums yet, so any error they show is
+   * the lock's own, and is corrected in full. (The follower would otherwise
+   * take it for the player's habit and keep it.)
+   */
+  private refineEntry(c: GrooveClock): void {
+    this.refinePending = false;
+    const strums = this.strums.filter((s) => s.rel >= 0.3 && s.time > c.time - 6).map((s) => s.time);
+    this.strums = [];
+    const fit = fitGrid(strums, c.time, c.period, this.lockSwing > 0);
+    if (!fit || Math.abs(fit.period / c.period - 1) > 0.02) return;
+    c.nudge(clamp(fit.offset, -0.04, 0.04));
+    c.setPeriod(clamp(fit.period, 60 / MAX_BPM, 60 / MIN_BPM));
+    // Start following afresh from the corrected grid.
+    this.follower = new TempoFollower(c.period);
+    this.beats = [];
+    if (Math.abs(60 / c.period - this.lastInfoBpm) >= 0.5) this.emitInfo();
   }
 
   private onDrumsEnded(): void {

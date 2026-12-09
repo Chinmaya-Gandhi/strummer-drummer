@@ -582,12 +582,18 @@ input[type='range']::-moz-range-thumb {
 
 .jam-grid {
   display: grid;
+  /* minmax(0, …): a long chip row scrolls instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
+}
+
+.jam-grid > * {
+  min-width: 0;
 }
 
 @media (min-width: 900px) {
   .jam-grid {
-    grid-template-columns: 1.15fr 1fr;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
     align-items: start;
   }
 }

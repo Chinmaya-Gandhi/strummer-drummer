@@ -95,6 +95,54 @@ export class TempoFollower {
   }
 }
 
+export interface GridFit {
+  /** Move the grid at `t0` by this many seconds (positive = later). */
+  offset: number;
+  /** Seconds per beat the strums keep. */
+  period: number;
+}
+
+/**
+ * Lines a grid up with strums heard before the drums came in.
+ *
+ * The tempo found while listening is close but not exact, and a small error
+ * grows with every beat. This fits a straight line through each strum's
+ * distance from its nearest 8th note (Theil–Sen, so a stray strum or a fill
+ * cannot pull it) and returns where that line puts the beat at `t0` and the
+ * period it implies. With `beatsOnly`, only strums near a beat count (for swung
+ * 8ths, whose "and" sits late on purpose).
+ */
+export function fitGrid(strums: number[], t0: number, period: number, beatsOnly = false): GridFit | null {
+  const half = period / 2;
+  const pts: { k: number; r: number }[] = [];
+  for (const t of strums) {
+    const k = Math.round((t - t0) / half);
+    if (beatsOnly && k % 2 !== 0) continue;
+    const r = t - (t0 + k * half);
+    if (Math.abs(r) <= 0.15 * period) pts.push({ k, r });
+  }
+  if (pts.length < 8) return null;
+  let kMin = Infinity;
+  let kMax = -Infinity;
+  for (const p of pts) {
+    kMin = Math.min(kMin, p.k);
+    kMax = Math.max(kMax, p.k);
+  }
+  // At least four beats apart, or the slope means little.
+  if (kMax - kMin < 8) return null;
+  const slopes: number[] = [];
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      const dk = pts[j].k - pts[i].k;
+      if (Math.abs(dk) >= 2) slopes.push((pts[j].r - pts[i].r) / dk);
+    }
+  }
+  if (!slopes.length) return null;
+  const b = median(slopes);
+  const a = median(pts.map((p) => p.r - b * p.k));
+  return { offset: a, period: period + 2 * b };
+}
+
 /**
  * Watches the guitar's sustained (tonal) energy to tell when the player
  * stops, and how hard they are playing.
