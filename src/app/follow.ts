@@ -169,6 +169,7 @@ export class PresenceMonitor {
   private readonly baseRms: number;
   private quietSince: number | null = null;
   private barSum = 0;
+  private barRms = 0;
   private barN = 0;
 
   constructor(tonal: number, rms: number) {
@@ -183,6 +184,7 @@ export class PresenceMonitor {
     // Drift slowly with the player's overall level.
     if (tonal > 0.5 * this.baseTonal) this.baseTonal = 0.995 * this.baseTonal + 0.005 * tonal;
     this.barSum += tonal;
+    this.barRms += rms;
     this.barN++;
   }
 
@@ -191,17 +193,30 @@ export class PresenceMonitor {
     return this.quietSince === null ? 0 : Math.max(0, now - this.quietSince);
   }
 
-  /** Mean tonal energy since the last call, relative to the baseline. */
-  takeBarLevel(): number | null {
+  /** Mean loudness and tonal energy since the last call, relative to the baseline. */
+  takeBarLevel(): BarLevel | null {
     if (!this.barN) return null;
-    const r = this.barSum / this.barN / this.baseTonal;
+    const r = { rms: this.barRms / this.barN / this.baseRms, tonal: this.barSum / this.barN / this.baseTonal };
     this.barSum = 0;
+    this.barRms = 0;
     this.barN = 0;
     return r;
   }
 }
 
-/** Turns bar-by-bar loudness into energy levels, with hysteresis. */
+export interface BarLevel {
+  /** Loudness relative to how the guitar played while we listened. */
+  rms: number;
+  /** Tonal energy, likewise. Varies with the chord, but drums barely add to it. */
+  tonal: number;
+}
+
+/**
+ * Turns bar-by-bar levels into energy, with hysteresis. Loudness tells how
+ * hard the player strums; going up or down also needs the tonal energy to
+ * agree, so drums leaking into the microphone cannot push the energy up, and
+ * a sparse chord voicing cannot pull it down.
+ */
 export class EnergyFollower {
   level: Intensity;
   private votes: Intensity[] = [];
@@ -210,12 +225,11 @@ export class EnergyFollower {
     this.level = start;
   }
 
-  /** `r` is the bar's guitar level relative to how it played while we listened. */
-  bar(r: number): Intensity | null {
+  bar({ rms, tonal }: BarLevel): Intensity | null {
     let want: Intensity = this.level;
-    if (r > 1.6) want = 3;
-    else if (r < 0.55) want = 1;
-    else if (r > 0.75 && r < 1.35) want = 2;
+    if (rms > 1.6 && tonal > 1.2) want = 3;
+    else if (rms < 0.55 && tonal < 0.8) want = 1;
+    else if (rms > 0.75 && rms < 1.35) want = 2;
     this.votes.push(want);
     if (this.votes.length > 2) this.votes.shift();
     if (this.votes.length === 2 && this.votes[0] === want && want !== this.level) {

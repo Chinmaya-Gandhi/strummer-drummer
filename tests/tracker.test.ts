@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Analyzer, type LockResult } from '../src/dsp/analyzer';
 import type { Onset } from '../src/dsp/features';
+import { EnergyFollower, PresenceMonitor } from '../src/app/follow';
 // Plain-JS helper shared with the end-to-end script.
 import { PATTERNS, renderStrums } from '../scripts/lib/guitar.mjs';
 
@@ -186,5 +187,57 @@ describe('robustness', () => {
     }
     expect(locked).toBe(false);
     expect(onsets).toBeLessThan(4);
+  });
+});
+
+describe('guitar presence', () => {
+  it('reads a steady player as steady, and notices when they stop', () => {
+    const r = renderStrums({ bpm: 100, bars: 8, pattern: PATTERNS.folk, seed: 5 });
+    const sr = r.sampleRate;
+    const audio = new Float32Array(r.audio.length + 3 * sr);
+    audio.set(r.audio);
+    const lastStrum = 0.6 + 8 * 4 * 0.6;
+    const an = new Analyzer(sr);
+    an.setMode('listen');
+    let lock: LockResult | null = null;
+    let first: number | null = null;
+    const listen: { tonal: number; rms: number }[] = [];
+    const pres: { time: number; tonal: number; rms: number }[] = [];
+    for (let i = 0; i + 128 <= audio.length; i += 128) {
+      for (const e of an.process(audio.subarray(i, i + 128), i)) {
+        if (e.type === 'onset') first ??= e.onset.time;
+        if (e.type === 'lock' && !lock) {
+          lock = e.lock;
+          an.setMode('play');
+        }
+        if (e.type === 'presence') {
+          if (lock) pres.push(e);
+          else if (first !== null && e.time >= first) listen.push(e);
+        }
+      }
+    }
+    expect(lock).not.toBeNull();
+    // The baseline as the app takes it: the mean while listening, from the first strum.
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    const mon = new PresenceMonitor(mean(listen.map((p) => p.tonal)), mean(listen.map((p) => p.rms)));
+    const playing = pres.filter((p) => p.time < lastStrum - 0.5);
+    expect(playing.filter((p) => p.tonal === 0).length / playing.length, 'tonal reads 0 while strumming').toBeLessThan(0.05);
+    const energy = new EnergyFollower(2);
+    let barEnd = playing[0].time + 2.4;
+    let maxQuiet = 0;
+    for (const p of playing) {
+      mon.push(p.time, p.tonal, p.rms);
+      maxQuiet = Math.max(maxQuiet, mon.quietFor(p.time));
+      if (p.time >= barEnd) {
+        barEnd += 2.4;
+        const level = mon.takeBarLevel()!;
+        expect(level.rms, 'loudness of a steady player').toBeGreaterThan(0.75);
+        expect(level.rms).toBeLessThan(1.35);
+        expect(energy.bar(level)).toBeNull();
+      }
+    }
+    expect(maxQuiet, 'quiet while strumming').toBeLessThan(0.5);
+    for (const p of pres.filter((x) => x.time >= lastStrum - 0.5)) mon.push(p.time, p.tonal, p.rms);
+    expect(mon.quietFor(pres[pres.length - 1].time), 'quiet after the last strum').toBeGreaterThan(1);
   });
 });

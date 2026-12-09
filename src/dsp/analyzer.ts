@@ -140,9 +140,11 @@ export class Analyzer {
       this.levelPeak = 0;
     }
 
-    // Guitar presence: the minimum tonal energy over ~150 ms ignores short drum hits.
+    // Guitar presence: tonal energy averaged over ~250 ms. Most frames of a
+    // full chord have no clean peak and read 0, so any shorter or minimum-based
+    // measure reads silence. (Drum hits have no clean peaks either.)
     this.tonalRecent.push(f.tonal);
-    if (this.tonalRecent.length > Math.round(0.15 * this.fps)) this.tonalRecent.shift();
+    if (this.tonalRecent.length > Math.round(0.25 * this.fps)) this.tonalRecent.shift();
     this.presenceRms += f.rms * f.rms;
     this.presenceN++;
     if (f.time - this.lastPresence >= 0.1) {
@@ -150,7 +152,7 @@ export class Analyzer {
         this.events.push({
           type: 'presence',
           time: f.time,
-          tonal: Math.min(...this.tonalRecent),
+          tonal: this.tonalRecent.reduce((a, b) => a + b, 0) / this.tonalRecent.length,
           rms: Math.sqrt(this.presenceRms / Math.max(1, this.presenceN)),
         });
       }
@@ -240,7 +242,6 @@ export class Analyzer {
 
     const sorted = (a: Float32Array) => Array.from(a).filter((v) => v > 0).sort((x, y) => x - y);
     const rmsSorted = sorted(w.rms);
-    const tonalSorted = sorted(w.tonal);
     const pct = (a: number[], p: number) => (a.length ? a[Math.min(a.length - 1, Math.floor(p * a.length))] : 0);
 
     this.locked = true;
@@ -257,7 +258,7 @@ export class Analyzer {
         elapsed,
         forced: !(stable && enoughTime && good),
         guitarRms: pct(rmsSorted, 0.7),
-        guitarTonal: pct(tonalSorted, 0.6),
+        guitarTonal: w.n ? w.tonal.reduce((a, b) => a + b, 0) / w.n : 0,
         onsetCount: ons.length,
         barScores: { s3: +bars.score3.toFixed(2), s4: +bars.score4.toFixed(2) },
       },

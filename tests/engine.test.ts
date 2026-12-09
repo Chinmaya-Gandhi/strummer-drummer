@@ -198,12 +198,22 @@ describe('PresenceMonitor and EnergyFollower', () => {
 
   it('changes energy only after two bars agree', () => {
     const e = new EnergyFollower(2);
-    expect(e.bar(2)).toBeNull();
-    expect(e.bar(2)).toBe(3);
-    expect(e.bar(1)).toBeNull();
-    expect(e.bar(1)).toBe(2);
-    expect(e.bar(0.3)).toBeNull();
-    expect(e.bar(0.4)).toBe(1);
+    const lvl = (r: number) => ({ rms: r, tonal: r });
+    expect(e.bar(lvl(2))).toBeNull();
+    expect(e.bar(lvl(2))).toBe(3);
+    expect(e.bar(lvl(1))).toBeNull();
+    expect(e.bar(lvl(1))).toBe(2);
+    expect(e.bar(lvl(0.3))).toBeNull();
+    expect(e.bar(lvl(0.4))).toBe(1);
+  });
+
+  it('needs loudness and tonal energy to agree', () => {
+    const e = new EnergyFollower(2);
+    // Drums leaking into the mic: louder, but no more tonal.
+    for (let i = 0; i < 4; i++) expect(e.bar({ rms: 1.9, tonal: 1.0 })).toBeNull();
+    // A sparse chord: less tonal energy, same loudness.
+    for (let i = 0; i < 4; i++) expect(e.bar({ rms: 0.95, tonal: 0.4 })).toBeNull();
+    expect(e.level).toBe(2);
   });
 });
 

@@ -293,13 +293,14 @@ export class JamController {
     this.emitInfo();
   }
 
-  /** Mean tonal energy and median level of the guitar since its first strum this round. */
+  /** Mean tonal energy and loudness of the guitar since its first strum this round. */
   private listenLevel(): { tonal: number; rms: number } | null {
     const from = this.firstStrumThisRound;
     if (from === null) return null;
     const log = this.presenceLog.filter((x) => x.time >= from);
     if (log.length < 5) return null;
-    return { tonal: log.reduce((a, x) => a + x.tonal, 0) / log.length, rms: median(log.map((x) => x.rms)) };
+    const mean = (f: (x: (typeof log)[number]) => number) => log.reduce((a, x) => a + f(x), 0) / log.length;
+    return { tonal: mean((x) => x.tonal), rms: mean((x) => x.rms) };
   }
 
   private onStep(s: StepInfo): void {
