@@ -24,7 +24,7 @@ export interface FollowOptions {
   window: number;
 }
 
-const FOLLOW_DEFAULTS: FollowOptions = { alpha: 0.4, beta: 0.15, maxNudge: 0.02, maxDev: 0.08, maxStep: 0.008, window: 0.15 };
+const FOLLOW_DEFAULTS: FollowOptions = { alpha: 0.6, beta: 0.25, maxNudge: 0.02, maxDev: 0.08, maxStep: 0.008, window: 0.15 };
 
 export interface Correction {
   /** Move the grid by this many seconds (positive = later). */
@@ -111,8 +111,12 @@ export interface GridFit {
  * cannot pull it) and returns where that line puts the beat at `t0` and the
  * period it implies. With `beatsOnly`, only strums near a beat count (for swung
  * 8ths, whose "and" sits late on purpose).
+ *
+ * A dozen human strums pin the tempo only to a few tenths of a percent, no
+ * better than the lock. Given `periodSe`, the uncertainty of `period` itself
+ * (seconds per beat), the two are weighed by how sure each one is.
  */
-export function fitGrid(strums: number[], t0: number, period: number, beatsOnly = false): GridFit | null {
+export function fitGrid(strums: number[], t0: number, period: number, beatsOnly = false, periodSe?: number): GridFit | null {
   const half = period / 2;
   const pts: { k: number; r: number }[] = [];
   for (const t of strums) {
@@ -138,7 +142,17 @@ export function fitGrid(strums: number[], t0: number, period: number, beatsOnly 
     }
   }
   if (!slopes.length) return null;
-  const b = median(slopes);
+  // Slope in seconds per 8th: the period is off by twice that.
+  let b = median(slopes);
+  if (periodSe !== undefined && periodSe > 0) {
+    // Standard error of the slope, from the strums' spread around the line.
+    const a0 = median(pts.map((p) => p.r - b * p.k));
+    const sigma = Math.max(0.002, 1.4826 * median(pts.map((p) => Math.abs(p.r - a0 - b * p.k))));
+    const kMean = pts.reduce((s, p) => s + p.k, 0) / pts.length;
+    const sxx = pts.reduce((s, p) => s + (p.k - kMean) ** 2, 0);
+    const fitSe = (2 * sigma) / Math.sqrt(sxx);
+    b *= periodSe ** 2 / (periodSe ** 2 + fitSe ** 2);
+  }
   const a = median(pts.map((p) => p.r - b * p.k));
   return { offset: a, period: period + 2 * b };
 }

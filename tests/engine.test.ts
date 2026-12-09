@@ -162,6 +162,16 @@ describe('fitGrid', () => {
     expect(Math.abs(fit.period - 0.5)).toBeLessThan(0.0005);
   });
 
+  it('weighs a short, sloppy fit against the lock', () => {
+    const s = strums(0.53571, 0, 20, 0.006);
+    const free = fitGrid(s, 10, 0.53425)!;
+    const blended = fitGrid(s, 10, 0.53425, false, 0.0025 * 0.53425)!;
+    expect(free.period).toBeGreaterThan(0.53425);
+    expect(blended.period).toBeGreaterThan(0.53425);
+    expect(blended.period).toBeLessThan(free.period);
+    expect(Math.abs(blended.offset)).toBeLessThan(0.006);
+  });
+
   it('needs enough strums over enough beats', () => {
     expect(fitGrid(strums(0.5, 0, 6), 10, 0.5)).toBeNull();
     // Plenty of strums (doubled), but all within three beats.

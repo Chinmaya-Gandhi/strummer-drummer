@@ -357,7 +357,8 @@ export class JamController {
     this.refinePending = false;
     const strums = this.strums.filter((s) => s.rel >= 0.3 && s.time > c.time - 6).map((s) => s.time);
     this.strums = [];
-    const fit = fitGrid(strums, c.time, c.period, this.lockSwing > 0);
+    // The lock's tempo is good to about 0.25%.
+    const fit = fitGrid(strums, c.time, c.period, this.lockSwing > 0, 0.0025 * c.period);
     if (!fit || Math.abs(fit.period / c.period - 1) > 0.02) return;
     c.nudge(clamp(fit.offset, -0.04, 0.04));
     c.setPeriod(clamp(fit.period, 60 / MAX_BPM, 60 / MIN_BPM));
