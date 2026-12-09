@@ -112,8 +112,8 @@ main {
 }
 
 .brand-logo {
-  width: 34px;
-  height: 34px;
+  width: 35px;
+  height: 40px;
   filter: drop-shadow(0 4px 12px rgba(255, 99, 90, 0.35));
 }
 

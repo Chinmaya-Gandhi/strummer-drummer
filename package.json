@@ -11,6 +11,7 @@
     "preview": "vite preview",
     "test": "vitest run",
     "samples": "node scripts/build-samples.mjs",
+    "logo": "node scripts/make-logo.mjs",
     "icons": "node scripts/make-icons.mjs",
     "e2e": "node scripts/e2e.mjs"
   },

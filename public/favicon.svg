@@ -1,15 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#ffb347"/>
-      <stop offset="1" stop-color="#ff4f6d"/>
-    </linearGradient>
-  </defs>
-  <path d="M32 61C21 52 5 37 5 21 5 10 16 3 32 3s27 7 27 18c0 16-16 31-27 40Z" fill="url(#g)"/>
-  <ellipse cx="32" cy="27" rx="14" ry="5" fill="#fff"/>
-  <path d="M18 27v12c0 3 6 6 14 6s14-3 14-6V27c0 3-6 5-14 5s-14-2-14-5Z" fill="#fff" opacity=".9"/>
-  <path d="M19 31l6 11M45 31l-6 11M32 33v11" stroke="#ff6a52" stroke-width="2.2" stroke-linecap="round"/>
-  <path d="M22 9l9 14M44 8l-10 15" stroke="#2a1830" stroke-width="3" stroke-linecap="round"/>
-  <circle cx="21.5" cy="8.2" r="2.6" fill="#2a1830"/>
-  <circle cx="44.6" cy="7.4" r="2.6" fill="#2a1830"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><defs><linearGradient id="sd-tab" gradientUnits="userSpaceOnUse" x1="267.1" y1="34" x2="478" y2="478"><stop offset="0" stop-color="#ffb347"/><stop offset="1" stop-color="#ff4f6d"/></linearGradient></defs><circle cx="256" cy="256" r="240" fill="#fff"/><path d="M141.5 51.13L268.56 295.94A95.06 95.06 0 0 0 201.35 471.17A222 222 0 0 1 141.5 65.8Z" fill="#120d18"/><path d="M220.64 36.84A222 222 0 1 1 288.27 475.63A95.06 95.06 0 0 0 333.53 345.21L229.93 145.59A11.74 11.74 0 0 1 237.07 128.92A270.12 270.12 0 0 1 398.26 132.01A288.7 288.7 0 0 0 220.64 36.84Z" fill="url(#sd-tab)"/></svg>
