@@ -204,6 +204,40 @@ export class PresenceMonitor {
   }
 }
 
+/**
+ * How the player came in after a count-in: with its last beep, later, or so
+ * soon after it that there's no telling.
+ */
+export type GoEntry = 'on' | 'after' | 'soon';
+
+/** A presence reading: the guitar band's level over the last 0.1 s, its tonal energy over 0.25 s. */
+export interface GoReading {
+  time: number;
+  band: number;
+  tonal: number;
+}
+
+/**
+ * How the player came in after a count-in's "go" beep, which reached the
+ * microphone at `go`. The listener skips the beep, so a strum right on it is
+ * never heard as an onset. It shows as a ringing chord that wasn't there
+ * before: a louder guitar band, or (in a noisy room) more tonal energy. The
+ * beep is pitched above that band, so it adds to neither. `readings` run from
+ * before "go"; `first` is the first strum heard after it. Null while it's too
+ * early to tell.
+ */
+export function entryAfterGo(readings: readonly GoReading[], go: number, first: number | null): GoEntry | null {
+  const end = Math.min(go + 0.6, first ?? Infinity) - 0.02;
+  if (!readings.length || readings[readings.length - 1].time < end) return null;
+  const between = (a: number, b: number) => readings.filter((r) => r.time >= a && r.time < b);
+  const after = between(go + 0.1, end);
+  if (!after.length) return 'soon';
+  const before = between(go - 0.3, go - 0.05);
+  const m = (rs: GoReading[], k: 'band' | 'tonal') => median(rs.map((r) => r[k]));
+  const rang = m(after, 'band') > 2 * m(before, 'band') + 1e-5 || m(after, 'tonal') > 3 * m(before, 'tonal') + 5e-5;
+  return rang ? 'on' : 'after';
+}
+
 export interface BarLevel {
   /** Loudness relative to how the guitar played while we listened. */
   rms: number;

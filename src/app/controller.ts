@@ -6,10 +6,10 @@ import { AudioEngine } from '../audio/engine';
 import { GrooveClock } from '../audio/clock';
 import type { StepInfo } from '../audio/scheduler';
 import type { RecFormat, RecordedTrack, RecTracks } from '../audio/mixdown';
-import { EnergyFollower, PresenceMonitor, TempoFollower, fitGrid, median } from './follow';
+import { EnergyFollower, PresenceMonitor, TempoFollower, entryAfterGo, fitGrid, median, type GoEntry, type GoReading } from './follow';
 import { saveSettings, type Settings } from '../settings';
 
-export type JamState = 'idle' | 'starting' | 'listening' | 'playing' | 'saving' | 'review';
+export type JamState = 'idle' | 'starting' | 'countdown' | 'listening' | 'playing' | 'saving' | 'review';
 
 export interface JamInfo {
   bpm: number;
@@ -32,6 +32,9 @@ export interface Recording {
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 const MIN_BPM = 40;
 const MAX_BPM = 240;
+/** Seconds of count-in: a tick on "3", "2" and "1", then the beep to play on. */
+const COUNT_IN = 3;
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
  * The jam: listening, locking on, playing along, following, stopping with the
@@ -62,9 +65,20 @@ export class JamController {
   private unlisten: (() => void) | null = null;
   private wakeLock: WakeLockSentinel | null = null;
   private lastInfoBpm = 0;
+  /** Bumped on every start and cancel, so a stale count-in stops. */
+  private run = 0;
+  private closing: Promise<void> = Promise.resolve();
+  /** The count-in's last beep: when it is played, and when the microphone hears it. */
+  private countEnd = 0;
+  private go: number | null = null;
+  /** How the player came in after it, once known. */
+  private entry: GoEntry | null = null;
+  private readings: GoReading[] = [];
 
   onState: (s: JamState) => void = () => {};
   onLevel: (rms: number) => void = () => {};
+  /** The count-in: 3, 2, 1, then 0 on the beep to play on. */
+  onCount: (n: number) => void = () => {};
   onOnset: (strength: number) => void = () => {};
   onEstimate: (bpm: number) => void = () => {};
   onInfo: (info: JamInfo) => void = () => {};
@@ -95,6 +109,11 @@ export class JamController {
   }
   private firstStrumThisRound: number | null = null;
 
+  /** Seconds left in the count-in. */
+  get countLeft(): number {
+    return this.state === 'countdown' ? Math.max(0, this.countEnd - this.engine.heardTime()) : 0;
+  }
+
   private setState(s: JamState): void {
     this.state = s;
     this.onState(s);
@@ -108,8 +127,10 @@ export class JamController {
 
   async start(): Promise<void> {
     if (this.state !== 'idle' && this.state !== 'review') return;
+    const run = ++this.run;
     this.recording = null;
     this.setState('starting');
+    await this.closing;
     try {
       await this.engine.open(this.settings.volume);
     } catch (err) {
@@ -134,13 +155,63 @@ export class JamController {
     this.unlisten = this.engine.listen((evs) => this.onEvents(evs));
     this.committed = false;
     this.firstOnset = null;
-    this.jamStart = this.engine.ctx!.currentTime;
-    this.engine.startRecording({ format: this.settings.format, tracks: this.settings.tracks, delaySec: this.rt });
-    this.beginListening();
+    this.go = null;
+    this.entry = null;
+    this.readings = [];
     void this.keepAwake(true);
+    const ctx = this.engine.ctx!;
+    const rec = { format: this.settings.format, tracks: this.settings.tracks, delaySec: this.rt };
+    if (!this.settings.countIn) {
+      this.jamStart = ctx.currentTime;
+      this.engine.startRecording(rec);
+      this.beginListening();
+      return;
+    }
+    // Count in: a tick on "3", "2" and "1", then a beep an octave up to play on,
+    // pitched above the guitar's tonal band (see entryAfterGo).
+    const go = ctx.currentTime + 0.15 + COUNT_IN;
+    for (let n = COUNT_IN; n > 0; n--) this.engine.beep(go - n, 1318.5, 0.2);
+    this.engine.beep(go, 2637, 0.22, 0.045);
+    this.countEnd = go;
+    // Where that beep lands in what the microphone hears. Nothing before it is recorded.
+    this.go = go + this.rt;
+    this.jamStart = this.go - 0.1;
+    this.engine.startRecording({ ...rec, fromTime: this.jamStart });
+    this.setState('countdown');
+    for (let n = COUNT_IN; n >= 0; n--) {
+      await this.untilHeard(go - n);
+      if (run !== this.run) return;
+      this.onCount(n);
+    }
+    // The beep is no strum, and no "1": listen from just after it.
+    this.beginListening(this.go + 0.1);
   }
 
-  private beginListening(): void {
+  /** Resolves when sound scheduled for context time `t` comes out of the speaker. */
+  private async untilHeard(t: number): Promise<void> {
+    while (this.engine.isOpen) {
+      const wait = t - this.engine.heardTime();
+      if (wait <= 0.005) return;
+      await sleep(Math.min(wait, 0.25) * 1000);
+    }
+  }
+
+  /** Called off during the count-in, before anything was recorded. */
+  private cancel(): void {
+    this.run++;
+    this.unlisten?.();
+    this.unlisten = null;
+    void this.keepAwake(false);
+    const engine = this.engine;
+    this.closing = engine
+      .stopRecording()
+      .catch(() => null)
+      .then(() => engine.close());
+    this.setState('idle');
+  }
+
+  /** `from`: strums before this time are not heard (the count-in's last beep). */
+  private beginListening(from?: number): void {
     this.drummer = null;
     this.clock = null;
     this.firstStrumThisRound = null;
@@ -149,11 +220,15 @@ export class JamController {
     this.strums = [];
     this.refinePending = false;
     this.presenceLog = [];
-    this.engine.setMode('listen');
+    this.engine.setMode('listen', from);
     this.setState('listening');
   }
 
   async stop(): Promise<void> {
+    if (this.state === 'countdown') {
+      this.cancel();
+      return;
+    }
     if (this.state !== 'listening' && this.state !== 'playing') return;
     this.setState('saving');
     this.engine.scheduler?.stop(0.2);
@@ -212,6 +287,7 @@ export class JamController {
           if (this.state === 'listening') this.enterPlay(e.lock, false);
           break;
         case 'presence':
+          if (this.go !== null && this.entry === null) this.watchEntry(e);
           if (this.state === 'playing') this.presence?.push(e.time, e.tonal, e.rms);
           else if (this.state === 'listening') {
             this.presenceLog.push({ time: e.time, tonal: e.tonal, rms: e.rms });
@@ -240,7 +316,9 @@ export class JamController {
     if (!this.committed) {
       this.committed = true;
       const first = this.firstOnset ?? lock.downbeatTime - lock.elapsed;
-      const start = Math.max(this.jamStart, first - 0.6);
+      let start = Math.max(this.jamStart, first - 0.6);
+      // After a count-in, leave its beep out unless the player came in with it.
+      if (this.entry === 'after' && this.go !== null) start = Math.min(first - 0.05, Math.max(start, this.go + 0.2));
       // Bring the guitar to about -18 dBFS RMS (a tapped start may not have heard it yet).
       const gain = lock.guitarRms > 0.001 ? clamp(0.12 / lock.guitarRms, 0.5, 20) : 3;
       this.engine.commitRecording(start, gain);
@@ -291,6 +369,22 @@ export class JamController {
     this.engine.setMode('play');
     this.setState('playing');
     this.emitInfo();
+  }
+
+  /** After a count-in: was the player's first strum on its last beep? (See entryAfterGo.) */
+  private watchEntry(r: GoReading): void {
+    const go = this.go!;
+    if (r.time < go - 0.6) return;
+    this.readings.push({ time: r.time, band: r.band, tonal: r.tonal });
+    const entry = entryAfterGo(this.readings, go, this.firstOnset);
+    if (!entry) return;
+    this.entry = entry;
+    this.readings = [];
+    if (entry === 'on') {
+      // That strum, though not heard as one, is where the song starts: likely its "1".
+      this.firstOnset = go;
+      this.engine.startedAt(go);
+    }
   }
 
   /** Mean tonal energy and loudness of the guitar since its first strum this round. */

@@ -32,7 +32,7 @@ export interface LockResult {
 export type AnalyzerEvent =
   | { type: 'level'; time: number; rms: number; peak: number }
   | { type: 'onset'; onset: Onset }
-  | { type: 'presence'; time: number; tonal: number; rms: number }
+  | { type: 'presence'; time: number; tonal: number; rms: number; band: number }
   | { type: 'estimate'; time: number; bpm: number; confidence: number; elapsed: number; onsets: number }
   | { type: 'lock'; lock: LockResult };
 
@@ -50,6 +50,8 @@ export class Analyzer {
   readonly fx: FeatureExtractor;
   readonly fps: number;
   mode: AnalyzerMode = 'idle';
+  /** Onsets before this time are not heard (a count-in's last beep). */
+  private heardFrom = -Infinity;
 
   private readonly picker: OnsetPicker;
   private readonly cap: number;
@@ -75,6 +77,7 @@ export class Analyzer {
   private readonly tonalRecent: number[] = [];
   private presenceRms = 0;
   private presenceN = 0;
+  private presenceBand = 0;
 
   constructor(sampleRate: number) {
     this.sampleRate = sampleRate;
@@ -91,9 +94,18 @@ export class Analyzer {
     this.fx.onFrame = (f) => this.onFrame(f);
   }
 
-  setMode(mode: AnalyzerMode): void {
+  /** `from`: ignore onsets before this time (in context seconds). */
+  setMode(mode: AnalyzerMode, from = -Infinity): void {
     if (mode === 'listen') this.resetListen();
     this.mode = mode;
+    this.heardFrom = from;
+  }
+
+  /** The player came in at `time`, on a beep that was not listened to. */
+  startedAt(time: number): void {
+    if (this.mode !== 'listen' || this.locked) return;
+    if (Number.isNaN(this.firstOnset) || time < this.firstOnset) this.firstOnset = time;
+    this.lastOnset = Math.max(this.lastOnset, time);
   }
 
   resetListen(): void {
@@ -146,23 +158,27 @@ export class Analyzer {
     this.tonalRecent.push(f.tonal);
     if (this.tonalRecent.length > Math.round(0.25 * this.fps)) this.tonalRecent.shift();
     this.presenceRms += f.rms * f.rms;
+    this.presenceBand += f.band * f.band;
     this.presenceN++;
     if (f.time - this.lastPresence >= 0.1) {
-      if (this.mode === 'play' || this.mode === 'listen') {
+      // Also before listening: a count-in compares the sound on its last beep with before it.
+      if (this.mode !== 'calibrate') {
         this.events.push({
           type: 'presence',
           time: f.time,
           tonal: this.tonalRecent.reduce((a, b) => a + b, 0) / this.tonalRecent.length,
           rms: Math.sqrt(this.presenceRms / Math.max(1, this.presenceN)),
+          band: Math.sqrt(this.presenceBand / Math.max(1, this.presenceN)),
         });
       }
       this.lastPresence = f.time;
       this.presenceRms = 0;
+      this.presenceBand = 0;
       this.presenceN = 0;
     }
 
     const on = this.picker.push(f);
-    if (on) {
+    if (on && on.time >= this.heardFrom) {
       this.onsets.push(on);
       while (this.onsets.length && this.onsets[0].time < f.time - KEEP_SEC) this.onsets.shift();
       this.lastOnset = on.time;

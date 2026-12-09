@@ -5,7 +5,8 @@ declare const self: DedicatedWorkerGlobalScope;
 
 export type AnalysisCommand =
   | { type: 'init'; sampleRate: number; port: MessagePort }
-  | { type: 'mode'; mode: AnalyzerMode }
+  | { type: 'mode'; mode: AnalyzerMode; from?: number }
+  | { type: 'startedAt'; time: number }
   | { type: 'reset' };
 
 let analyzer: Analyzer | null = null;
@@ -26,7 +27,10 @@ self.onmessage = (e: MessageEvent<AnalysisCommand>) => {
       break;
     }
     case 'mode':
-      analyzer?.setMode(m.mode);
+      analyzer?.setMode(m.mode, m.from ?? -Infinity);
+      break;
+    case 'startedAt':
+      analyzer?.startedAt(m.time);
       break;
     case 'reset':
       analyzer?.resetListen();

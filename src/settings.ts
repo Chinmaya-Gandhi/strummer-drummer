@@ -13,6 +13,8 @@ export interface Settings {
   follow: boolean;
   /** Finish the song when the guitar stops, then wait for the next one. */
   autoStop: boolean;
+  /** Count "3, 2, 1" with beeps before listening. */
+  countIn: boolean;
   /** Round-trip delay in ms (measured or set by hand); null = estimate it. */
   latencyMs: number | null;
   /** Drums volume, 0..1.5. */
@@ -28,6 +30,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tracks: 'mix',
   follow: true,
   autoStop: true,
+  countIn: true,
   latencyMs: null,
   volume: 0.9,
 };
@@ -54,6 +57,7 @@ export function loadSettings(): Settings {
     tracks: oneOf(raw.tracks, ['mix', 'stems'] as const, d.tracks),
     follow: typeof raw.follow === 'boolean' ? raw.follow : d.follow,
     autoStop: typeof raw.autoStop === 'boolean' ? raw.autoStop : d.autoStop,
+    countIn: typeof raw.countIn === 'boolean' ? raw.countIn : d.countIn,
     latencyMs: typeof raw.latencyMs === 'number' && raw.latencyMs >= 0 && raw.latencyMs <= 600 ? raw.latencyMs : null,
     volume: num(raw.volume, 0, 1.5, d.volume),
   };

@@ -300,6 +300,24 @@ describe('RecorderCore', () => {
     expect(M.data[i * 2]).toBeCloseTo(0.5, 2);
   });
 
+  it('keeps nothing from before the count-in ends', () => {
+    // A beep at 0.5 s and a strum at 1 s (blocks start at frame 1000).
+    const core = new RecorderCore(opts({ tracks: 'mix', fromFrame: 1000 + 36000 }), wav);
+    feed(core, 2, [24000, 48000], []);
+    // Asked to start too early: it still starts at fromFrame.
+    core.commit(0, 1);
+    const [mix] = core.finish();
+    expect(firstAbove(readWav(mix.data).data, 2, 0)).toBe(48000 - 36000);
+  });
+
+  it('keeps nothing from before the count-in, even without a lock', () => {
+    const core = new RecorderCore(opts({ tracks: 'mix', fromFrame: 1000 + 36000 }), wav);
+    feed(core, 2, [24000, 48000], []);
+    // Without a lock it starts 0.3 s before the first loud sound, but never before fromFrame.
+    const M = readWav(core.finish()[0].data);
+    expect(firstAbove(M.data, 2, 0)).toBe(48000 - 36000);
+  });
+
   it('returns nothing for silence', () => {
     const core = new RecorderCore(opts(), wav);
     feed(core, 1, [], []);

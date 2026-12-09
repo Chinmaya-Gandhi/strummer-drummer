@@ -177,8 +177,36 @@ export class AudioEngine {
     if (ctx) await ctx.close().catch(() => {});
   }
 
-  setMode(mode: AnalyzerMode): void {
-    this.analysis.postMessage({ type: 'mode', mode } satisfies AnalysisCommand);
+  /** `from`: onsets before this context time are not heard. */
+  setMode(mode: AnalyzerMode, from?: number): void {
+    this.analysis.postMessage({ type: 'mode', mode, from } satisfies AnalysisCommand);
+  }
+
+  /** Tells the listener the player came in at `time`, on a beep it skipped. */
+  startedAt(time: number): void {
+    this.analysis.postMessage({ type: 'startedAt', time } satisfies AnalysisCommand);
+  }
+
+  /**
+   * A short count-in beep at context time `t`. It goes out with the drums'
+   * volume but not into the recording.
+   */
+  beep(t: number, freq: number, gain: number, decay = 0.03): void {
+    const ctx = this.ctx;
+    const out = this.volumeNode;
+    if (!ctx || !out) return;
+    // A soft second partial makes it ring like a bell rather than a buzzer.
+    const wave = new PeriodicWave(ctx, { real: [0, 0, 0], imag: [0, 1, 0.3] });
+    const osc = new OscillatorNode(ctx, { type: 'custom', periodicWave: wave, frequency: freq });
+    const env = new GainNode(ctx, { gain: 0 });
+    env.gain.setValueAtTime(0, t);
+    env.gain.linearRampToValueAtTime(gain, t + 0.004);
+    // Gone within about 0.25 s, so a strum on the last beep still rings clear of it.
+    env.gain.setTargetAtTime(0, t + 0.004, decay);
+    osc.connect(env).connect(out);
+    osc.start(t);
+    osc.stop(t + 0.3);
+    osc.onended = () => env.disconnect();
   }
 
   setVolume(v: number): void {
@@ -206,7 +234,8 @@ export class AudioEngine {
 
   // ---- Recording ----
 
-  startRecording(o: { format: RecFormat; tracks: RecTracks; delaySec: number }): void {
+  /** `fromTime`: keep nothing from before this context time. */
+  startRecording(o: { format: RecFormat; tracks: RecTracks; delaySec: number; fromTime?: number }): void {
     const ctx = this.ctx;
     if (!ctx || !this.tap) return;
     const sr = ctx.sampleRate;
@@ -219,6 +248,7 @@ export class AudioEngine {
         delayFrames: Math.round(o.delaySec * sr),
         drumGain: REC_DRUM_GAIN,
         maxFrames: Math.round(MAX_SEC[o.format] * sr),
+        fromFrame: o.fromTime === undefined ? undefined : Math.round(o.fromTime * sr),
       },
     } satisfies EncoderCommand);
     this.tap.port.postMessage({ type: 'record', on: true });

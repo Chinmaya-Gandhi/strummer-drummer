@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Analyzer, type LockResult } from '../src/dsp/analyzer';
 import type { Onset } from '../src/dsp/features';
-import { EnergyFollower, PresenceMonitor } from '../src/app/follow';
+import { EnergyFollower, PresenceMonitor, entryAfterGo, type GoEntry, type GoReading } from '../src/app/follow';
 // Plain-JS helper shared with the end-to-end script.
 import { PATTERNS, renderStrums } from '../scripts/lib/guitar.mjs';
 
@@ -239,5 +239,99 @@ describe('guitar presence', () => {
     expect(maxQuiet, 'quiet while strumming').toBeLessThan(0.5);
     for (const p of pres.filter((x) => x.time >= lastStrum - 0.5)) mon.push(p.time, p.tonal, p.rms);
     expect(mon.quietFor(pres[pres.length - 1].time), 'quiet after the last strum').toBeGreaterThan(1);
+  });
+});
+
+describe('count-in', () => {
+  const GO = 4;
+
+  /** The engine's count-in beep as the microphone hears it from a speaker. */
+  function addBeep(audio: Float32Array, sr: number, t: number, freq: number, decay: number, level: number) {
+    const i0 = Math.round(t * sr);
+    for (let i = 0; i < 0.3 * sr && i0 + i < audio.length; i++) {
+      const s = i / sr;
+      const env = s < 0.004 ? s / 0.004 : Math.exp(-(s - 0.004) / decay);
+      audio[i0 + i] += (level * env * (Math.sin(2 * Math.PI * freq * s) + 0.3 * Math.sin(4 * Math.PI * freq * s))) / 1.3;
+    }
+  }
+
+  /**
+   * Ticks on 1, 2 and 3 s, the beep to play on at 4 s (`beep`: its level at the
+   * microphone, 0 in headphones), then strumming from `start`.
+   */
+  function countIn(start: number, beep: number, pattern: keyof typeof PATTERNS = 'folk', bpm = 100, level = 0.35) {
+    const r = renderStrums({ bpm, bars: 6, pattern: PATTERNS[pattern], startDelay: start, seed: 5, level, noise: 0.0006 * Math.min(1, level / 0.1) });
+    const audio = r.audio as Float32Array;
+    const sr = r.sampleRate;
+    if (beep) {
+      for (const t of [GO - 3, GO - 2, GO - 1]) addBeep(audio, sr, t, 1318.5, 0.03, beep);
+      addBeep(audio, sr, GO, 2637, 0.045, beep * 1.1);
+    }
+    const an = new Analyzer(sr);
+    const readings: GoReading[] = [];
+    let first: number | null = null;
+    let entry: GoEntry | null = null;
+    let lock: LockResult | null = null;
+    let listening = false;
+    for (let i = 0; i + 128 <= audio.length && !lock; i += 128) {
+      // The app starts listening as the beep leaves the speaker, a moment before the microphone hears it.
+      if (!listening && i / sr >= GO - 0.05) {
+        an.setMode('listen', GO + 0.1);
+        listening = true;
+      }
+      for (const e of an.process(audio.subarray(i, i + 128), i)) {
+        if (e.type === 'onset') first ??= e.onset.time;
+        if (e.type === 'lock') lock = e.lock;
+        if (e.type === 'presence' && entry === null && e.time >= GO - 0.6) {
+          readings.push({ time: e.time, band: e.band, tonal: e.tonal });
+          entry = entryAfterGo(readings, GO, first);
+          if (entry === 'on') an.startedAt(GO);
+        }
+      }
+    }
+    expect(lock, 'no lock').not.toBeNull();
+    expect(Math.abs(lock!.bpm / bpm - 1), `bpm ${lock!.bpm.toFixed(1)}`).toBeLessThan(0.02);
+    return { entry, first: first!, lock: lock!, downbeats: r.downbeats };
+  }
+
+  for (const [where, beep] of [
+    ['through a speaker', 0.2],
+    ['in headphones', 0],
+  ] as const) {
+    it(`knows a strum right on the beep, ${where}`, () => {
+      const r = countIn(GO, beep);
+      expect(r.entry).toBe('on');
+      // That strum was the "1".
+      expect(r.downbeats.some((d) => Math.abs(d - r.lock.downbeatTime) < 0.06)).toBe(true);
+    });
+
+    it(`knows nothing was played on the beep, ${where}`, () => {
+      const r = countIn(GO + 1, beep);
+      expect(r.entry).toBe('after');
+      // The beep itself was never taken for a strum.
+      expect(Math.abs(r.first - (GO + 1))).toBeLessThan(0.03);
+    });
+  }
+
+  it('tells a strum on the beep when the next comes a quarter second later', () => {
+    const r = countIn(GO, 0.2, 'eighths', 120);
+    expect(r.entry).toBe('on');
+    expect(r.downbeats.some((d) => Math.abs(d - r.lock.downbeatTime) < 0.06)).toBe(true);
+  });
+
+  it('knows a quiet strum on the beep, under a loud beep', () => {
+    expect(countIn(GO, 0.3, 'folk', 100, 0.01).entry).toBe('on');
+  });
+
+  it('knows nothing was played on the beep when the first strum comes soon after', () => {
+    expect(countIn(GO + 0.3, 0.2).entry).toBe('after');
+  });
+
+  it('waits until it can tell', () => {
+    const quiet = Array.from({ length: 12 }, (_, i) => ({ time: GO - 0.5 + i * 0.1, band: 1e-4, tonal: 0 }));
+    expect(entryAfterGo(quiet.slice(0, 9), GO, null)).toBeNull();
+    expect(entryAfterGo(quiet, GO, null)).toBe('after');
+    // A strum heard right after "go" leaves nothing to go by.
+    expect(entryAfterGo(quiet, GO, GO + 0.11)).toBe('soon');
   });
 });

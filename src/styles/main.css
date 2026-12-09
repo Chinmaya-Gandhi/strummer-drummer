@@ -648,7 +648,8 @@ input[type='range']::-moz-range-thumb {
   color: var(--teal);
 }
 
-body[data-state='listening'] .badge {
+body[data-state='listening'] .badge,
+body[data-state='countdown'] .badge {
   background: rgba(255, 179, 71, 0.14);
   color: var(--amber);
 }
@@ -690,6 +691,34 @@ body[data-state='listening'] .badge {
 .orb-text strong {
   font-size: 1.35rem;
   letter-spacing: -0.02em;
+}
+
+/* Count-in numbers, and the "Go!" after them. */
+.orb-text.count strong {
+  font-size: 4.25rem;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+  background: var(--grad);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.orb-text strong.pop {
+  animation: count-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2);
+}
+
+@keyframes count-pop {
+  from {
+    transform: scale(1.35);
+    opacity: 0.3;
+  }
+}
+
+/* Nothing is recorded yet, and there is no beat to tap during the count-in. */
+body[data-state='countdown'] .rec,
+body[data-state='countdown'] #btn-tap-listen {
+  visibility: hidden;
 }
 
 .orb-text span {

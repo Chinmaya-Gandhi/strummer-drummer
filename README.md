@@ -11,7 +11,7 @@ No sign-up, no install, no server: everything happens in your browser and your a
 ## How to use it
 
 1. Tap **Start jamming** and allow the microphone.
-2. Play a steady rhythm. After about 4–6 seconds the drummer locks on and comes in on your next “1” with a short fill.
+2. Get ready while it counts you in (a tick on 3, 2 and 1), then start playing a steady rhythm on the higher beep. After about 4–6 seconds the drummer locks on and comes in on your next “1” with a short fill. **Cancel** calls the count-in off, and **Settings** can turn it off.
 3. Play on. The drummer follows your tempo, plays harder when you dig in, adds fills at the end of phrases, and wraps up the song when you stop. Start again and it rejoins.
 4. Tap **Stop & listen back** to play the recording on the page and download it.
 
@@ -32,6 +32,7 @@ Pop, Rock, Ballad, Folk / Acoustic, Country, Funk, Reggae (one drop), Blues Shuf
 - **Feel and style:** straight or swung 8ths, triplets, 16ths, off-beat accents and choppiness pick the style.
 - **Drummer:** pattern grids with three energy levels, fills every four or eight bars, a crash after fills, a pickup fill on entry, endings, humanised timing and velocity, and hand-drum parts translated from the kit part.
 - **Timing:** drums are scheduled ahead with Web Audio so they are *heard* on your beat, after allowing for the speaker-to-microphone delay. The recording puts the drums exactly where you heard them.
+- **Count-in:** the beat finder starts listening just after the last beep, so the beep is never taken for a strum or for your “1”. That beep is pitched above the guitar's band (100 Hz – 2 kHz); a chord still ringing in that band just after it means you came in on the beep, and that strum becomes the start of the song. Nothing before the beep is recorded.
 - **Recording:** a worker mixes, limits and encodes as you play (MP3 via lamejs, or 16-bit WAV).
 
 ## Run it yourself

@@ -37,6 +37,8 @@ export interface RecorderOptions {
   drumGain: number;
   /** Stop recording after this many frames. */
   maxFrames: number;
+  /** Keep nothing from before this context frame (a count-in). */
+  fromFrame?: number;
 }
 
 export type WriterFactory = (channels: 1 | 2, sampleRate: number) => TrackWriter;
@@ -236,7 +238,9 @@ export class RecorderCore {
     }
     const micCopy = mic.slice();
     if (!this.committed) {
-      this.pending.push({ frame, mic: micCopy, dl: aL, dr: aR });
+      const skip = Math.max(0, (this.o.fromFrame ?? -Infinity) - frame);
+      if (skip >= n) return;
+      this.pending.push({ frame: frame + skip, mic: micCopy.subarray(skip), dl: aL.subarray(skip), dr: aR.subarray(skip) });
       let total = this.pending.reduce((s, p) => s + p.mic.length, 0);
       while (total > PENDING_MAX_SEC * this.o.sampleRate && this.pending.length > 1) total -= this.pending.shift()!.mic.length;
       return;

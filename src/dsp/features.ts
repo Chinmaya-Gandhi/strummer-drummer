@@ -14,6 +14,8 @@ export interface FeatureFrame {
   rms: number;
   /** Energy in sharp spectral peaks between 100 Hz and 2 kHz: sustained notes. */
   tonal: number;
+  /** Level between 100 Hz and 2 kHz, where the guitar is (and no count-in "go" beep). */
+  band: number;
   /** 12-bin pitch-class profile (shared buffer: copy it to keep it). */
   chroma: Float32Array;
 }
@@ -191,10 +193,13 @@ export class FeatureExtractor {
 
     // Sustained tonal energy: sharp peaks only (noise and drum hits rarely qualify)
     let tonal = 0;
+    let band = 0;
     for (let k = this.kTonLo; k <= this.kTonHi; k++) {
       const m = mag[k];
+      band += m * m;
       if (m > 0.0005 && m > mag[k - 1] && m >= mag[k + 1] && m > 4 * Math.max(mag[k - 3], mag[k + 3])) tonal += m;
     }
+    band = Math.sqrt(band);
 
     const chroma = this.chroma;
     chroma.fill(0);
@@ -208,7 +213,7 @@ export class FeatureExtractor {
 
     this.framesDone++;
     const time = (this.baseFrame + start + N / 2) / this.sampleRate - DETECTION_BIAS_SEC;
-    this.onFrame({ time, flux, low, high, rms: rmsV, tonal, chroma });
+    this.onFrame({ time, flux, low, high, rms: rmsV, tonal, band, chroma });
   }
 }
 

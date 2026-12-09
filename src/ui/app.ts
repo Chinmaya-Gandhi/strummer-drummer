@@ -40,6 +40,8 @@ export function startApp(jam: JamController): void {
 
   // ---------- Generic controls ----------
   const jamming = () => jam.state === 'listening' || jam.state === 'playing';
+  /** Jamming, or counting in to it. */
+  const live = () => jamming() || jam.state === 'countdown';
 
   function seg<T extends string | number>(name: string, opts: Opt<T>[], get: () => T, set: (v: T) => void, chips = false) {
     for (const el of $$(`[data-control="${name}"]`)) {
@@ -114,7 +116,7 @@ export function startApp(jam: JamController): void {
   );
 
   const recNote = () => {
-    if (jamming()) toast('Recording settings apply to your next jam.');
+    if (live()) toast('Recording settings apply to your next jam.');
   };
   seg<Settings['format']>(
     'format',
@@ -143,7 +145,7 @@ export function startApp(jam: JamController): void {
     },
   );
 
-  for (const key of ['percussion', 'follow', 'autoStop'] as const) {
+  for (const key of ['percussion', 'follow', 'autoStop', 'countIn'] as const) {
     for (const input of $$<HTMLInputElement>(`[data-toggle="${key}"]`)) {
       input.addEventListener('change', () => {
         s[key] = input.checked;
@@ -181,7 +183,7 @@ export function startApp(jam: JamController): void {
   });
   const measure = $<HTMLButtonElement>('#btn-measure');
   measure.addEventListener('click', async () => {
-    if (jamming() || jam.state === 'starting' || jam.state === 'saving') {
+    if (live() || jam.state === 'starting' || jam.state === 'saving') {
       toast('Stop the jam first, then measure.');
       return;
     }
@@ -226,6 +228,8 @@ export function startApp(jam: JamController): void {
   const hint = $('#jam-hint');
   const listenTitle = $('#listen-title');
   const listenSub = $('#listen-sub');
+  const orbText = $('#orb-text');
+  const stopLabel = $('#btn-stop .stop-label');
   const bpmOut = $<HTMLOutputElement>('#bpm');
   const nowPlaying = $('#now-playing');
   const recTime = $('#rec-time');
@@ -238,6 +242,24 @@ export function startApp(jam: JamController): void {
   let maxLevel = 0;
   let listenShownAt = 0;
   let enteredBar = false;
+  /** Just counted in: "Go!" stays up until the first strum. */
+  let counted = false;
+  let goTimer = 0;
+  const bigTitle = (text: string) => {
+    listenTitle.textContent = text;
+    orbText.classList.add('count');
+    // Restart the pop.
+    listenTitle.classList.remove('pop');
+    void listenTitle.offsetWidth;
+    listenTitle.classList.add('pop');
+  };
+  const smallTitle = (text: string, sub: string) => {
+    clearTimeout(goTimer);
+    orbText.classList.remove('count');
+    listenTitle.classList.remove('pop');
+    listenTitle.textContent = text;
+    listenSub.textContent = sub;
+  };
 
   jam.onState = (st: JamState) => {
     document.body.dataset.state = st;
@@ -250,13 +272,28 @@ export function startApp(jam: JamController): void {
         startBtn.setAttribute('aria-busy', 'true');
         startBtn.querySelector('.start-label')!.textContent = 'Starting…';
         break;
+      case 'countdown':
+        show('jam');
+        listenView.hidden = false;
+        playView.hidden = true;
+        badge.textContent = 'Get ready';
+        bigTitle('3');
+        listenSub.textContent = 'Get ready to play';
+        hint.textContent = 'Start playing on the high beep.';
+        orb.progress = 0;
+        loop();
+        break;
       case 'listening':
         show('jam');
         listenView.hidden = false;
         playView.hidden = true;
         badge.textContent = 'Listening';
-        listenTitle.textContent = 'Listening…';
-        listenSub.textContent = 'Play a steady rhythm';
+        if (counted) {
+          bigTitle('Go!');
+          listenSub.textContent = 'Play a steady rhythm';
+          goTimer = window.setTimeout(() => smallTitle('Listening…', 'Play a steady rhythm'), 2500);
+        } else smallTitle('Listening…', 'Play a steady rhythm');
+        counted = false;
         hint.textContent = '';
         heardOnset = false;
         lastEstimate = 0;
@@ -284,6 +321,8 @@ export function startApp(jam: JamController): void {
         break;
     }
     if (st !== 'starting') startBtn.querySelector('.start-label')!.textContent = 'Start jamming';
+    stopLabel.textContent = st === 'countdown' ? 'Cancel' : 'Stop & listen back';
+    if (st !== 'listening') clearTimeout(goTimer);
     refreshAll();
   };
 
@@ -296,9 +335,12 @@ export function startApp(jam: JamController): void {
     orb.onset(strength);
     if (!heardOnset) {
       heardOnset = true;
-      listenTitle.textContent = 'Finding the beat…';
-      listenSub.textContent = 'Keep going';
+      smallTitle('Finding the beat…', 'Keep going');
     }
+  };
+  jam.onCount = (n) => {
+    if (n > 0) bigTitle(String(n));
+    else counted = true;
   };
   jam.onEstimate = (bpm) => {
     lastEstimate = bpm;
@@ -352,7 +394,7 @@ export function startApp(jam: JamController): void {
     if (e.code === 'Space' && (jam.state === 'idle' || jam.state === 'review')) {
       e.preventDefault();
       void jam.start();
-    } else if (e.code === 'Escape' && jamming()) void jam.stop();
+    } else if (e.code === 'Escape' && live()) void jam.stop();
     else if (e.key === 't' && jamming()) onTap();
   });
 
@@ -363,8 +405,14 @@ export function startApp(jam: JamController): void {
     cancelAnimationFrame(raf);
     const frame = () => {
       const st = jam.state;
-      if (st !== 'listening' && st !== 'playing') return;
+      if (st !== 'countdown' && st !== 'listening' && st !== 'playing') return;
       raf = requestAnimationFrame(frame);
+      if (st === 'countdown') {
+        // The ring fills up to the beep.
+        orb.progress = Math.max(0.001, 1 - jam.countLeft / 3);
+        orb.draw();
+        return;
+      }
       const sec = Math.floor(jam.jamSeconds);
       const clock = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
       if (clock !== lastClock) recTime.textContent = lastClock = clock;

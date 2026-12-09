@@ -125,7 +125,7 @@
 
           <ol class="how">
             <li><b>Tap Start</b> and allow the microphone.</li>
-            <li><b>Play.</b> The drums come in on your next “1”, and follow you as you go.</li>
+            <li><b>Play</b> on the high beep after 3, 2, 1. The drums come in on your next “1”, and follow you as you go.</li>
             <li><b>Stop</b> to listen back and download your jam.</li>
           </ol>
           <p class="tip">
@@ -145,7 +145,7 @@
               <div class="listen-view" id="listen-view">
                 <div class="orb">
                   <canvas id="orb" aria-hidden="true"></canvas>
-                  <div class="orb-text" aria-live="polite">
+                  <div class="orb-text" id="orb-text" aria-live="polite">
                     <strong id="listen-title">Listening…</strong>
                     <span id="listen-sub">Play a steady rhythm</span>
                   </div>
@@ -203,7 +203,7 @@
             </div>
           </div>
           <button id="btn-stop" class="stop-btn" type="button">
-            <svg aria-hidden="true"><use href="#i-stop" /></svg> Stop &amp; listen back
+            <svg aria-hidden="true"><use href="#i-stop" /></svg> <span class="stop-label">Stop &amp; listen back</span>
           </button>
         </section>
 
@@ -257,6 +257,7 @@
 
         <fieldset>
           <legend>Playing</legend>
+          <label class="switch"><input type="checkbox" data-toggle="countIn" /><span></span>Count me in: 3, 2, 1, then a high beep to start on</label>
           <label class="switch"><input type="checkbox" data-toggle="follow" /><span></span>Follow my tempo when I speed up or slow down</label>
           <label class="switch"><input type="checkbox" data-toggle="autoStop" /><span></span>End the song when I stop playing</label>
           <label class="switch"><input type="checkbox" data-toggle="percussion" /><span></span>Extra percussion when the music lifts</label>
