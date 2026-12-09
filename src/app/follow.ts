@@ -44,7 +44,10 @@ export interface Correction {
  */
 export class TempoFollower {
   private errs: number[] = [];
+  private times: number[] = [];
   private bias: number | null = null;
+  /** The first steady bar: its median error, when that was, and when the bar began. */
+  private first: { err: number; at: number; from: number } | null = null;
   private readonly o: FollowOptions;
 
   constructor(
@@ -62,21 +65,35 @@ export class TempoFollower {
     const err = t - (beat + k * half);
     if (Math.abs(err) > this.o.window * period) return;
     this.errs.push(err);
+    this.times.push(t);
   }
 
   /** Call at each bar line with the current period and beats per bar. */
   barEnd(period: number, beatsPerBar: number): Correction | null {
     const errs = this.errs;
+    const times = this.times;
     this.errs = [];
+    this.times = [];
     if (errs.length < 3) return null;
     const m = median(errs);
     // Strums all over the place: not a timing signal (fills, rubato, noise).
     const spread = median(errs.map((e) => Math.abs(e - m)));
     if (spread > 0.06 * period) return null;
     if (this.bias === null) {
-      // The first bar says where the player sits against the drums.
-      this.bias = m;
-      return null;
+      // The first bar says where the player sits against the drums. But when
+      // the lock is a little off, its error has already grown for half a bar,
+      // and taking that as the offset would keep the drums that far off for
+      // the rest of the song. So wait for a second bar, see how fast the error
+      // grows, and keep only where the player sat as the first bar began.
+      const at = median(times);
+      const f = this.first;
+      if (!f) {
+        this.first = { err: m, at, from: Math.min(...times) };
+        return null;
+      }
+      const grown = ((m - f.err) / Math.max(at - f.at, period)) * (f.at - f.from);
+      this.bias = f.err - clamp(grown, -0.06 * period, 0.06 * period);
+      this.first = null;
     }
     const e = m - this.bias;
     // A slow pull towards the latest error absorbs constant offsets.
@@ -91,7 +108,9 @@ export class TempoFollower {
   /** After a manual tempo change. */
   reset(): void {
     this.errs = [];
+    this.times = [];
     this.bias = null;
+    this.first = null;
   }
 }
 

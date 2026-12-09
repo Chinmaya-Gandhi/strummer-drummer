@@ -96,7 +96,16 @@ describe('TempoFollower', () => {
     const { period, worst } = simulate(() => 0.505, 60);
     expect(period).toBeGreaterThan(0.503);
     expect(period).toBeLessThan(0.507);
-    expect(worst).toBeLessThan(0.02);
+    expect(worst).toBeLessThan(0.007);
+  });
+
+  it('does not keep the drift of a slightly-off lock as an offset', () => {
+    // Locked 0.4% off: the first bar's error has already grown for half a bar.
+    for (const beat of [0.502, 0.498]) {
+      const { period, worst } = simulate(() => beat, 30, 0, 8);
+      expect(Math.abs(period - beat)).toBeLessThan(0.0003);
+      expect(worst).toBeLessThan(0.003);
+    }
   });
 
   it('follows a player who gradually speeds up 3%', () => {
