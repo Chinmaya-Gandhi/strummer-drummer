@@ -143,18 +143,20 @@ export function fitGrid(strums: number[], t0: number, period: number, beatsOnly 
   }
   if (!slopes.length) return null;
   // Slope in seconds per 8th: the period is off by twice that.
-  let b = median(slopes);
+  const b = median(slopes);
+  // "1" at t0 follows the strums' own line: a blended slope would bend it
+  // away from where the latest strums actually are.
+  const a = median(pts.map((p) => p.r - b * p.k));
+  let w = 1;
   if (periodSe !== undefined && periodSe > 0) {
     // Standard error of the slope, from the strums' spread around the line.
-    const a0 = median(pts.map((p) => p.r - b * p.k));
-    const sigma = Math.max(0.002, 1.4826 * median(pts.map((p) => Math.abs(p.r - a0 - b * p.k))));
+    const sigma = Math.max(0.002, 1.4826 * median(pts.map((p) => Math.abs(p.r - a - b * p.k))));
     const kMean = pts.reduce((s, p) => s + p.k, 0) / pts.length;
     const sxx = pts.reduce((s, p) => s + (p.k - kMean) ** 2, 0);
     const fitSe = (2 * sigma) / Math.sqrt(sxx);
-    b *= periodSe ** 2 / (periodSe ** 2 + fitSe ** 2);
+    w = periodSe ** 2 / (periodSe ** 2 + fitSe ** 2);
   }
-  const a = median(pts.map((p) => p.r - b * p.k));
-  return { offset: a, period: period + 2 * b };
+  return { offset: a, period: period + 2 * b * w };
 }
 
 /**
