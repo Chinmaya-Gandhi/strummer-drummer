@@ -704,6 +704,11 @@ body[data-state='countdown'] .badge {
   color: transparent;
 }
 
+/* The badge and the hint say it; the big number needs the room. */
+.orb-text.count span {
+  display: none;
+}
+
 .orb-text strong.pop {
   animation: count-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }

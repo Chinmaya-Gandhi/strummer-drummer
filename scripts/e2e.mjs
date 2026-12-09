@@ -135,36 +135,62 @@ async function jam(browser, { name, viewport, settings, playSec, cancelFirst = f
   return { files: files.map((f) => ({ name: f.name, bytes: Buffer.from(f.b64, 'base64') })), durations, jamSec: (Date.now() - t0) / 1000 };
 }
 
-/** Spiky onset envelope: rises in log energy of the differentiated signal, 2 ms hops. */
-function onsetEnvelope(x, sr) {
-  const hop = Math.round(sr * 0.002);
-  const n = Math.floor(x.length / hop);
-  const e = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    let s = 0;
-    for (let j = i * hop; j < (i + 1) * hop; j++) {
-      const d = x[j] - (j ? x[j - 1] : 0);
-      s += d * d;
+/** Where the recording starts in the fake microphone's file (which loops), in seconds. */
+function startInSource(rec, src, sr) {
+  const hop = Math.round(sr * 0.005);
+  const env = (x) => {
+    const n = Math.floor(x.length / hop);
+    const e = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      let p = 0;
+      for (let m = k * hop; m < (k + 1) * hop; m++) p += x[m] * x[m];
+      e[k] = Math.sqrt(p / hop);
     }
-    e[i] = Math.log(1e-10 + s);
-  }
-  const o = new Float64Array(n);
-  for (let i = 1; i < n; i++) o[i] = Math.max(0, e[i] - e[i - 1]);
-  return o;
-}
-
-function bestLag(a, b, maxLag) {
+    const mean = e.reduce((p, q) => p + q, 0) / n;
+    return e.map((v) => v - mean);
+  };
+  const twice = new Float32Array(src.length * 2);
+  twice.set(src);
+  twice.set(src, src.length);
+  const a = env(twice);
+  const b = env(rec.subarray(0, Math.min(rec.length, 15 * sr)));
   let best = 0;
   let bestV = -Infinity;
-  for (let lag = -maxLag; lag <= maxLag; lag++) {
-    let s = 0;
-    for (let i = Math.max(0, -lag); i < Math.min(a.length, b.length - lag); i++) s += a[i] * b[i + lag];
-    if (s > bestV) {
-      bestV = s;
-      best = lag;
-    }
+  for (let lag = 0; lag + b.length <= a.length; lag++) {
+    let p = 0;
+    for (let k = 0; k < b.length; k++) p += b[k] * a[k + lag];
+    if (p > bestV) [bestV, best] = [p, lag];
   }
-  return best;
+  // Then to the sample, on the waveform.
+  const seg = rec.subarray(2 * sr, 6 * sr);
+  let fine = best * hop;
+  let fineV = -Infinity;
+  for (let o = Math.max(0, (best - 1) * hop); o <= (best + 1) * hop; o++) {
+    let p = 0;
+    for (let k = 0; k < seg.length; k += 2) p += seg[k] * twice[o + 2 * sr + k];
+    if (p > fineV) [fineV, fine] = [p, o];
+  }
+  return fine / sr;
+}
+
+/** Times of sharp attacks (drum hits): rises in the energy of the differentiated signal, 1 ms hops. */
+function attacks(x, sr) {
+  const h = Math.round(sr / 1000);
+  const n = Math.floor(x.length / h);
+  const e = new Float64Array(n);
+  for (let k = 0; k < n; k++) {
+    let p = 0;
+    for (let m = k * h; m < (k + 1) * h; m++) {
+      const dd = x[m] - (m ? x[m - 1] : 0);
+      p += dd * dd;
+    }
+    e[k] = Math.log(1e-12 + p);
+  }
+  const out = [];
+  for (let k = 3; k < n - 1; k++) {
+    if (e[k] - e[k - 3] > 4 && e[k] >= e[k + 1] - 0.2 && (!out.length || k - out[out.length - 1] > 60)) out.push(k);
+  }
+  return out.map((k) => (k * h) / sr);
 }
 
 const browser = await launch();
@@ -195,8 +221,18 @@ try {
     // The recording starts at the count-in's beep or the first strum, not before.
     const lead = g.findIndex((v) => Math.abs(v) > 0.2 * peak(g)) / G.sampleRate;
     check(lead >= 0 && lead < 1.2, `the guitar comes in ${lead.toFixed(2)} s into the recording`);
-    const lag = bestLag(onsetEnvelope(g, G.sampleRate), onsetEnvelope(d, D.sampleRate), 40) * 2;
-    check(Math.abs(lag) <= 12, `drums line up with the guitar (offset ${lag} ms)`);
+    // Each drum hit against the beats the fake guitar was played to.
+    const off = startInSource(g, guitar.audio, G.sampleRate);
+    const len = guitar.audio.length / guitar.sampleRate;
+    const beats = [...guitar.beats, ...guitar.beats.map((t) => t + len)].map((t) => t - off);
+    const diffs = [];
+    for (const t of attacks(d, D.sampleRate)) {
+      const nb = beats.reduce((p, q) => (Math.abs(q - t) < Math.abs(p - t) ? q : p));
+      if (Math.abs(t - nb) < 0.06) diffs.push((t - nb) * 1000);
+    }
+    diffs.sort((p, q) => p - q);
+    const med = diffs[diffs.length >> 1] ?? NaN;
+    check(diffs.length >= 12 && Math.abs(med) <= 12, `drums land on the beat (median ${med.toFixed(1)} ms over ${diffs.length} hits)`);
   }
 } finally {
   await browser.close();
