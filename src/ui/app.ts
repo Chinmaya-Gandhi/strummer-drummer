@@ -217,6 +217,8 @@ export function startApp(jam: JamController): void {
     review: $('#screen-review'),
   };
   const show = (name: keyof typeof screens) => {
+    // A new screen starts at the top, so the count-in and the orb are in view.
+    if (document.body.dataset.screen !== name) window.scrollTo({ top: 0, behavior: 'instant' });
     document.body.dataset.screen = name;
     for (const [k, el] of Object.entries(screens)) el.hidden = k !== name;
   };
