@@ -172,11 +172,16 @@ describe('fitGrid', () => {
     expect(Math.abs(blended.offset)).toBeLessThan(0.006);
   });
 
-  it('needs enough strums over enough beats', () => {
-    expect(fitGrid(strums(0.5, 0, 6), 10, 0.5)).toBeNull();
+  it('places "1" alone when there is too little for a tempo', () => {
+    expect(fitGrid(strums(0.5, 0.008, 3), 10, 0.5)).toBeNull();
+    const few = fitGrid(strums(0.5, 0.008, 6), 10, 0.5)!;
+    expect(few.period).toBe(0.5);
+    expect(few.offset).toBeCloseTo(0.008, 6);
     // Plenty of strums (doubled), but all within three beats.
-    const packed = strums(0.5, 0, 7);
-    expect(fitGrid([...packed, ...packed.map((t) => t + 0.004)].sort((a, b) => a - b), 10, 0.5)).toBeNull();
+    const packed = strums(0.5, -0.005, 7);
+    const p = fitGrid([...packed, ...packed.map((t) => t + 0.004)].sort((a, b) => a - b), 10, 0.5)!;
+    expect(p.period).toBe(0.5);
+    expect(Math.abs(p.offset + 0.003)).toBeLessThan(0.0021);
   });
 });
 

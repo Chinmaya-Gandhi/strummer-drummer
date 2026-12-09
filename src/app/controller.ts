@@ -355,7 +355,7 @@ export class JamController {
    */
   private refineEntry(c: GrooveClock): void {
     this.refinePending = false;
-    const strums = this.strums.filter((s) => s.rel >= 0.3 && s.time > c.time - 6).map((s) => s.time);
+    const strums = this.strums.filter((s) => s.rel >= 0.2 && s.time > c.time - 6).map((s) => s.time);
     this.strums = [];
     // The lock's tempo is good to about 0.3%.
     const fit = fitGrid(strums, c.time, c.period, this.lockSwing > 0, 0.003 * c.period);

@@ -103,7 +103,7 @@ export interface GridFit {
 }
 
 /**
- * Lines a grid up with strums heard before the drums came in.
+ * Lines a grid up with strums heard before the drums came in (in time order).
  *
  * The tempo found while listening is close but not exact, and a small error
  * grows with every beat. This fits a straight line through each strum's
@@ -125,15 +125,16 @@ export function fitGrid(strums: number[], t0: number, period: number, beatsOnly 
     const r = t - (t0 + k * half);
     if (Math.abs(r) <= 0.15 * period) pts.push({ k, r });
   }
-  if (pts.length < 8) return null;
+  if (pts.length < 4) return null;
   let kMin = Infinity;
   let kMax = -Infinity;
   for (const p of pts) {
     kMin = Math.min(kMin, p.k);
     kMax = Math.max(kMax, p.k);
   }
-  // At least four beats apart, or the slope means little.
-  if (kMax - kMin < 8) return null;
+  // A tempo needs eight strums at least four beats apart; with less, just
+  // place "1" by the latest few strums.
+  if (pts.length < 8 || kMax - kMin < 8) return { offset: median(pts.slice(-6).map((p) => p.r)), period };
   const slopes: number[] = [];
   for (let i = 0; i < pts.length; i++) {
     for (let j = i + 1; j < pts.length; j++) {
