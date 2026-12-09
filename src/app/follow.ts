@@ -1,0 +1,162 @@
+import type { Intensity } from '../music/types';
+
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+export function median(a: number[]): number {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  const n = s.length;
+  return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
+}
+
+export interface FollowOptions {
+  /** Share of the timing error corrected each bar. */
+  alpha: number;
+  /** Share of the error per beat that goes into the tempo. */
+  beta: number;
+  /** Largest phase correction per bar, in seconds. */
+  maxNudge: number;
+  /** How far the tempo may wander from where it locked (fraction). */
+  maxDev: number;
+  /** Largest tempo change per bar (fraction). */
+  maxStep: number;
+  /** Strums further than this from the 8th-note grid (fraction of a beat) are ignored. */
+  window: number;
+}
+
+const FOLLOW_DEFAULTS: FollowOptions = { alpha: 0.4, beta: 0.15, maxNudge: 0.02, maxDev: 0.08, maxStep: 0.008, window: 0.15 };
+
+export interface Correction {
+  /** Move the grid by this many seconds (positive = later). */
+  nudge: number;
+  /** New seconds per beat. */
+  period: number;
+}
+
+/**
+ * Follows slow tempo drift in the guitar without chasing latency.
+ *
+ * Every bar it takes the median timing error of the strums against the
+ * 8th-note grid. An error that stays the same is an offset (speaker delay, or
+ * the player sitting behind the beat) and is ignored; an error that keeps
+ * growing is drift and moves the tempo. Without this, a player who follows the
+ * drums and drums that follow the player would slow down together forever.
+ */
+export class TempoFollower {
+  private errs: number[] = [];
+  private bias: number | null = null;
+  private readonly o: FollowOptions;
+
+  constructor(
+    private readonly basePeriod: number,
+    opts: Partial<FollowOptions> = {},
+  ) {
+    this.o = { ...FOLLOW_DEFAULTS, ...opts };
+  }
+
+  /** A strum at `t`, with a grid beat at `beat` (any nearby beat) and the current period. */
+  add(t: number, beat: number, period: number, rel: number): void {
+    if (rel < 0.25) return;
+    const half = period / 2;
+    const k = Math.round((t - beat) / half);
+    const err = t - (beat + k * half);
+    if (Math.abs(err) > this.o.window * period) return;
+    this.errs.push(err);
+  }
+
+  /** Call at each bar line with the current period and beats per bar. */
+  barEnd(period: number, beatsPerBar: number): Correction | null {
+    const errs = this.errs;
+    this.errs = [];
+    if (errs.length < 3) return null;
+    const m = median(errs);
+    // Strums all over the place: not a timing signal (fills, rubato, noise).
+    const spread = median(errs.map((e) => Math.abs(e - m)));
+    if (spread > 0.06 * period) return null;
+    if (this.bias === null) {
+      // The first bar says where the player sits against the drums.
+      this.bias = m;
+      return null;
+    }
+    const e = m - this.bias;
+    // A slow pull towards the latest error absorbs constant offsets.
+    this.bias += 0.06 * e;
+    const nudge = clamp(this.o.alpha * e, -this.o.maxNudge, this.o.maxNudge);
+    const step = clamp((this.o.beta * e) / beatsPerBar, -this.o.maxStep * period, this.o.maxStep * period);
+    const p = clamp(period + step, this.basePeriod * (1 - this.o.maxDev), this.basePeriod * (1 + this.o.maxDev));
+    if (Math.abs(nudge) < 0.0005 && Math.abs(p - period) < 1e-6) return null;
+    return { nudge, period: p };
+  }
+
+  /** After a manual tempo change. */
+  reset(): void {
+    this.errs = [];
+    this.bias = null;
+  }
+}
+
+/**
+ * Watches the guitar's sustained (tonal) energy to tell when the player
+ * stops, and how hard they are playing.
+ */
+export class PresenceMonitor {
+  private baseTonal: number;
+  private readonly baseRms: number;
+  private quietSince: number | null = null;
+  private barSum = 0;
+  private barN = 0;
+
+  constructor(tonal: number, rms: number) {
+    this.baseTonal = Math.max(tonal, 1e-6);
+    this.baseRms = Math.max(rms, 1e-6);
+  }
+
+  push(time: number, tonal: number, rms: number): void {
+    const quiet = tonal < 0.25 * this.baseTonal && rms < 0.35 * this.baseRms;
+    if (quiet) this.quietSince ??= time;
+    else if (tonal > 0.4 * this.baseTonal || rms > 0.5 * this.baseRms) this.quietSince = null;
+    // Drift slowly with the player's overall level.
+    if (tonal > 0.5 * this.baseTonal) this.baseTonal = 0.995 * this.baseTonal + 0.005 * tonal;
+    this.barSum += tonal;
+    this.barN++;
+  }
+
+  /** Seconds the guitar has been quiet (0 while it plays). */
+  quietFor(now: number): number {
+    return this.quietSince === null ? 0 : Math.max(0, now - this.quietSince);
+  }
+
+  /** Mean tonal energy since the last call, relative to the baseline. */
+  takeBarLevel(): number | null {
+    if (!this.barN) return null;
+    const r = this.barSum / this.barN / this.baseTonal;
+    this.barSum = 0;
+    this.barN = 0;
+    return r;
+  }
+}
+
+/** Turns bar-by-bar loudness into energy levels, with hysteresis. */
+export class EnergyFollower {
+  level: Intensity;
+  private votes: Intensity[] = [];
+
+  constructor(start: Intensity = 2) {
+    this.level = start;
+  }
+
+  /** `r` is the bar's guitar level relative to how it played while we listened. */
+  bar(r: number): Intensity | null {
+    let want: Intensity = this.level;
+    if (r > 1.6) want = 3;
+    else if (r < 0.55) want = 1;
+    else if (r > 0.75 && r < 1.35) want = 2;
+    this.votes.push(want);
+    if (this.votes.length > 2) this.votes.shift();
+    if (this.votes.length === 2 && this.votes[0] === want && want !== this.level) {
+      this.level = want;
+      return want;
+    }
+    return null;
+  }
+}

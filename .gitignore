@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dev-dist/
+.sample-cache/
+test-output/
+*.log
+.DS_Store
+Thumbs.db

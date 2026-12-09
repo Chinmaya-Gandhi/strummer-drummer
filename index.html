@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Strummer Drummer: a drummer that listens to your guitar</title>
+    <meta
+      name="description"
+      content="Free, no sign-up web app. Play your guitar and a drummer joins in within seconds on drum kit, bongos or cajón, with shakers and tambourine when it fits. Record your jam as MP3 or WAV."
+    />
+    <meta name="theme-color" content="#0d0a12" />
+    <meta name="color-scheme" content="dark" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="/icons/icon-192.png" type="image/png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="Strummer Drummer" />
+    <meta property="og:description" content="Play guitar. A drummer joins in. Free, in your browser, no sign-up." />
+    <meta property="og:url" content="https://chinmaya-gandhi.github.io/strummer-drummer/" />
+    <meta property="og:image" content="https://chinmaya-gandhi.github.io/strummer-drummer/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+  </head>
+  <body data-screen="home">
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <defs>
+        <linearGradient id="g-brand" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#ffb347" />
+          <stop offset="1" stop-color="#ff4f6d" />
+        </linearGradient>
+      </defs>
+      <symbol id="i-logo" viewBox="0 0 64 64">
+        <path d="M32 61C21 52 5 37 5 21 5 10 16 3 32 3s27 7 27 18c0 16-16 31-27 40Z" fill="url(#g-brand)" />
+        <ellipse cx="32" cy="27" rx="14" ry="5" fill="#fff" />
+        <path d="M18 27v12c0 3 6 6 14 6s14-3 14-6V27c0 3-6 5-14 5s-14-2-14-5Z" fill="#fff" opacity=".9" />
+        <path d="M19 31l6 11M45 31l-6 11M32 33v11" stroke="#ff6a52" stroke-width="2.2" stroke-linecap="round" />
+        <path d="M22 9l9 14M44 8l-10 15" stroke="#2a1830" stroke-width="3" stroke-linecap="round" />
+        <circle cx="21.5" cy="8.2" r="2.6" fill="#2a1830" />
+        <circle cx="44.6" cy="7.4" r="2.6" fill="#2a1830" />
+      </symbol>
+      <symbol id="i-mic" viewBox="0 0 24 24">
+        <path d="M12 15a3.5 3.5 0 0 0 3.5-3.5v-6a3.5 3.5 0 1 0-7 0v6A3.5 3.5 0 0 0 12 15Z" fill="currentColor" />
+        <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21m-3.5 0h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24">
+        <path
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.8"
+          stroke-linejoin="round"
+          d="M10.3 3h3.4l.5 2.4 1.7.9 2.3-.9 1.7 2.9-1.8 1.6v2l1.8 1.6-1.7 2.9-2.3-.9-1.7.9-.5 2.6h-3.4l-.5-2.6-1.7-.9-2.3.9-1.7-2.9 1.8-1.6v-2L3.9 8.3l1.7-2.9 2.3.9 1.7-.9Z"
+        />
+        <circle cx="12" cy="12" r="2.8" fill="none" stroke="currentColor" stroke-width="1.8" />
+      </symbol>
+      <symbol id="i-download" viewBox="0 0 24 24">
+        <path d="M12 4v11m0 0 4.5-4.5M12 15l-4.5-4.5M5 19.5h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-share" viewBox="0 0 24 24">
+        <path d="M12 15V4m0 0L8 8m4-4 4 4M6 12v6.5A1.5 1.5 0 0 0 7.5 20h9a1.5 1.5 0 0 0 1.5-1.5V12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-again" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-tap" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="3.2" fill="currentColor" />
+        <circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8" opacity=".55" />
+      </symbol>
+      <symbol id="i-one" viewBox="0 0 24 24">
+        <path d="M4 12h12m0 0-4-4m4 4-4 4M20 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24">
+        <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
+      </symbol>
+    </svg>
+
+    <div class="app">
+      <header class="topbar">
+        <a class="brand" href="./" aria-label="Strummer Drummer home">
+          <svg class="brand-logo" aria-hidden="true"><use href="#i-logo" /></svg>
+          <span class="brand-name">Strummer <b>Drummer</b></span>
+        </a>
+        <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+          <svg aria-hidden="true"><use href="#i-gear" /></svg>
+        </button>
+      </header>
+
+      <main>
+        <!-- Home -->
+        <section id="screen-home" class="screen" aria-labelledby="home-title">
+          <div class="hero">
+            <h1 id="home-title">Play guitar.<br /><span class="grad">A drummer joins in.</span></h1>
+            <p class="lede">
+              Strum a steady rhythm. In about five seconds a drummer finds your tempo and plays along, on drum kit, bongos or
+              cajón, with shaker and tambourine when the song lifts.
+            </p>
+            <div class="start-wrap">
+              <button id="btn-start" class="start-btn" type="button">
+                <span class="start-ring" aria-hidden="true"></span>
+                <svg aria-hidden="true"><use href="#i-mic" /></svg>
+                <span class="start-label">Start jamming</span>
+              </button>
+              <p class="start-note">Free. No sign-up. Your audio never leaves this device.</p>
+            </div>
+          </div>
+
+          <div class="card setup" aria-label="Setup">
+            <div class="row">
+              <span class="row-label" id="lbl-style">Style</span>
+              <div class="chips scroll" data-control="style" role="group" aria-labelledby="lbl-style"></div>
+            </div>
+            <div class="row">
+              <span class="row-label" id="lbl-inst">Drummer plays</span>
+              <div class="seg" data-control="instrument" role="group" aria-labelledby="lbl-inst"></div>
+            </div>
+            <div class="row">
+              <span class="row-label" id="lbl-save">Save as</span>
+              <div class="seg-pair">
+                <div class="seg" data-control="format" role="group" aria-labelledby="lbl-save"></div>
+                <div class="seg" data-control="tracks" role="group" aria-labelledby="lbl-save"></div>
+              </div>
+            </div>
+          </div>
+
+          <ol class="how">
+            <li><b>Tap Start</b> and allow the microphone.</li>
+            <li><b>Play.</b> The drums come in on your next “1”, and follow you as you go.</li>
+            <li><b>Stop</b> to listen back and download your jam.</li>
+          </ol>
+          <p class="tip">
+            Tip: wired headphones give the cleanest recording. On speakers, keep the phone a metre or two from the guitar.
+          </p>
+        </section>
+
+        <!-- Jam -->
+        <section id="screen-jam" class="screen" hidden aria-label="Jam">
+          <div class="jam-grid">
+            <div class="stage card">
+              <div class="stage-top">
+                <span class="rec" id="rec" title="Recording"><i aria-hidden="true"></i>REC <time id="rec-time">0:00</time></span>
+                <span class="badge" id="state-badge">Listening</span>
+              </div>
+
+              <div class="listen-view" id="listen-view">
+                <div class="orb">
+                  <canvas id="orb" aria-hidden="true"></canvas>
+                  <div class="orb-text" aria-live="polite">
+                    <strong id="listen-title">Listening…</strong>
+                    <span id="listen-sub">Play a steady rhythm</span>
+                  </div>
+                </div>
+                <button id="btn-tap-listen" class="pill" type="button">
+                  <svg aria-hidden="true"><use href="#i-tap" /></svg> Tap the beat instead
+                </button>
+              </div>
+
+              <div class="play-view" id="play-view" hidden>
+                <div class="tempo">
+                  <button class="tbtn" type="button" data-tempo="half" title="Half time" aria-label="Half time">½×</button>
+                  <button class="tbtn" type="button" data-tempo="-1" title="Slower" aria-label="One BPM slower">−</button>
+                  <div class="bpm"><output id="bpm" aria-live="polite">120</output><small>BPM</small></div>
+                  <button class="tbtn" type="button" data-tempo="+1" title="Faster" aria-label="One BPM faster">+</button>
+                  <button class="tbtn" type="button" data-tempo="double" title="Double time" aria-label="Double time">2×</button>
+                </div>
+                <div class="beats" id="beats" aria-hidden="true"></div>
+                <p class="now" id="now-playing" aria-live="polite"></p>
+                <canvas id="groove" class="groove" aria-hidden="true"></canvas>
+                <div class="legend" aria-hidden="true">
+                  <span style="--c: #ffd36b">Cymbals</span><span style="--c: #ff6b8b">Snare</span><span style="--c: #ff9a4d">Bass</span
+                  ><span style="--c: #4fe3c8">Percussion</span>
+                </div>
+              </div>
+              <p class="hint" id="jam-hint" aria-live="polite"></p>
+            </div>
+
+            <div class="controls card">
+              <div class="row">
+                <span class="row-label" id="lbl-style2">Style</span>
+                <div class="chips scroll" data-control="style" role="group" aria-labelledby="lbl-style2"></div>
+              </div>
+              <div class="row">
+                <span class="row-label" id="lbl-inst2">Drummer plays</span>
+                <div class="seg" data-control="instrument" role="group" aria-labelledby="lbl-inst2"></div>
+              </div>
+              <div class="row">
+                <span class="row-label" id="lbl-energy">Energy</span>
+                <div class="seg" data-control="energy" role="group" aria-labelledby="lbl-energy"></div>
+              </div>
+              <div class="row split">
+                <label class="switch"><input type="checkbox" data-toggle="percussion" /><span></span>Extra percussion</label>
+                <label class="vol"
+                  >Drums<input id="volume" type="range" min="0" max="1.5" step="0.05" aria-label="Drums volume"
+                /></label>
+              </div>
+              <div class="actions">
+                <button id="btn-tap" class="pill" type="button"><svg aria-hidden="true"><use href="#i-tap" /></svg> Tap tempo</button>
+                <button id="btn-one" class="pill" type="button" title="Press until the big hit lands on your “1”">
+                  <svg aria-hidden="true"><use href="#i-one" /></svg> Move “1”
+                </button>
+                <button id="btn-relisten" class="pill" type="button"><svg aria-hidden="true"><use href="#i-again" /></svg> Listen again</button>
+              </div>
+            </div>
+          </div>
+          <button id="btn-stop" class="stop-btn" type="button">
+            <svg aria-hidden="true"><use href="#i-stop" /></svg> Stop &amp; listen back
+          </button>
+        </section>
+
+        <!-- Saving -->
+        <section id="screen-saving" class="screen center" hidden aria-live="polite">
+          <div class="spinner" aria-hidden="true"></div>
+          <p>Finishing your recording…</p>
+        </section>
+
+        <!-- Review -->
+        <section id="screen-review" class="screen" hidden aria-labelledby="review-title">
+          <h2 id="review-title">Your jam</h2>
+          <p class="meta" id="review-meta"></p>
+          <div class="tracks" id="tracks"></div>
+          <div class="review-actions">
+            <button id="btn-download" class="primary" type="button"><svg aria-hidden="true"><use href="#i-download" /></svg><span>Download</span></button>
+            <button id="btn-share" class="secondary" type="button" hidden><svg aria-hidden="true"><use href="#i-share" /></svg>Share</button>
+          </div>
+          <button id="btn-new" class="ghost" type="button"><svg aria-hidden="true"><use href="#i-again" /></svg>New jam</button>
+          <p class="tip">Your recording only lives in this tab. Download it before you close the page.</p>
+        </section>
+      </main>
+
+      <footer class="foot">
+        <span>Free &amp; open source</span>
+        <a href="https://github.com/Chinmaya-Gandhi/strummer-drummer" rel="noopener" target="_blank">Code</a>
+        <a href="https://github.com/Chinmaya-Gandhi/strummer-drummer/blob/main/CREDITS.md" rel="noopener" target="_blank">Credits</a>
+      </footer>
+    </div>
+
+    <!-- Settings -->
+    <dialog id="settings" aria-labelledby="settings-title">
+      <form method="dialog" class="sheet">
+        <div class="sheet-head">
+          <h2 id="settings-title">Settings</h2>
+          <button class="icon-btn" value="close" aria-label="Close settings"><svg aria-hidden="true"><use href="#i-close" /></svg></button>
+        </div>
+
+        <fieldset>
+          <legend>Recording</legend>
+          <div class="row">
+            <span class="row-label">Format</span>
+            <div class="seg" data-control="format" role="group" aria-label="Format"></div>
+          </div>
+          <div class="row">
+            <span class="row-label">Tracks</span>
+            <div class="seg" data-control="tracks" role="group" aria-label="Tracks"></div>
+          </div>
+          <p class="small">One mix is a single stereo file. Separate tracks gives you the guitar and the drums as two files, to mix yourself.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Playing</legend>
+          <label class="switch"><input type="checkbox" data-toggle="follow" /><span></span>Follow my tempo when I speed up or slow down</label>
+          <label class="switch"><input type="checkbox" data-toggle="autoStop" /><span></span>End the song when I stop playing</label>
+          <label class="switch"><input type="checkbox" data-toggle="percussion" /><span></span>Extra percussion when the music lifts</label>
+        </fieldset>
+
+        <fieldset>
+          <legend>Timing</legend>
+          <div class="row">
+            <span class="row-label">Delay fix</span>
+            <input id="latency" type="range" min="0" max="400" step="5" aria-label="Delay compensation in milliseconds" />
+            <output id="latency-out" class="latency-out">auto</output>
+          </div>
+          <div class="btn-row">
+            <button id="btn-measure" class="pill" type="button">Measure with speaker</button>
+            <button id="btn-latency-auto" class="pill" type="button">Back to auto</button>
+          </div>
+          <p class="small" id="latency-help">
+            If the drums sound late, raise this. Bluetooth speakers and headphones add a lot of delay. To measure it, put the
+            phone near the speaker in a quiet room and tap Measure.
+          </p>
+        </fieldset>
+
+        <p class="small about">
+          Strummer Drummer is free and open source. Drum sounds: Versilian Community Sample Library (CC0). MP3 encoding:
+          lamejs (LGPL).
+        </p>
+        <button class="primary block" value="close">Done</button>
+      </form>
+    </dialog>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <noscript><p class="noscript">Strummer Drummer needs JavaScript to listen and play.</p></noscript>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
