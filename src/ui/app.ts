@@ -237,9 +237,13 @@ export function startApp(jam: JamController): void {
     refreshAll();
     dialog.showModal();
   });
-  dialog.addEventListener('click', (e) => {
-    if (e.target === dialog) dialog.close();
-  });
+  const help = $<HTMLDialogElement>('#help');
+  $('#btn-help').addEventListener('click', () => help.showModal());
+  for (const d of [dialog, help]) {
+    d.addEventListener('click', (e) => {
+      if (e.target === d) d.close();
+    });
+  }
 
   // ---------- Screens ----------
   const screens: Record<string, HTMLElement> = {
@@ -547,7 +551,7 @@ export function startApp(jam: JamController): void {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || dialog.open || e.repeat) return;
+    if (e.target instanceof HTMLInputElement || dialog.open || help.open || e.repeat) return;
     const onButton = e.target instanceof HTMLButtonElement;
     if (e.code === 'Space' && !onButton) {
       if (jam.state === 'idle' || jam.state === 'review') {

@@ -66,6 +66,11 @@
       <symbol id="i-one" viewBox="0 0 24 24">
         <path d="M4 12h12m0 0-4-4m4 4-4 4M20 5v14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
       </symbol>
+      <symbol id="i-help" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.8" />
+        <path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.2c-.8.4-1.2 1-1.2 1.8v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <circle cx="12" cy="16.8" r="1.1" fill="currentColor" />
+      </symbol>
       <symbol id="i-close" viewBox="0 0 24 24">
         <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
       </symbol>
@@ -77,9 +82,14 @@
           <svg class="brand-logo" aria-hidden="true"><use href="#i-logo" /></svg>
           <span class="brand-name">Strummer <b>Drummer</b></span>
         </a>
-        <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
-          <svg aria-hidden="true"><use href="#i-gear" /></svg>
-        </button>
+        <div class="top-actions">
+          <button id="btn-help" class="icon-btn" type="button" aria-label="How to jam" title="How to jam">
+            <svg aria-hidden="true"><use href="#i-help" /></svg>
+          </button>
+          <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
+            <svg aria-hidden="true"><use href="#i-gear" /></svg>
+          </button>
+        </div>
       </header>
 
       <main>
@@ -304,6 +314,41 @@
           lamejs (LGPL).
         </p>
         <button class="primary block" value="close">Done</button>
+      </form>
+    </dialog>
+
+    <!-- Help -->
+    <dialog id="help" aria-labelledby="help-title">
+      <form method="dialog" class="sheet">
+        <div class="sheet-head">
+          <h2 id="help-title">How to jam</h2>
+          <button class="icon-btn" value="close" aria-label="Close"><svg aria-hidden="true"><use href="#i-close" /></svg></button>
+        </div>
+        <dl class="help">
+          <dt>Start</dt>
+          <dd>After 3, 2, 1 and the high beep, strum, sing, hum or play at a steady pace. In a few seconds the drums find your tempo and come in on your next “1”.</dd>
+          <dt>− and +</dt>
+          <dd>One BPM slower or faster. Hold to keep going; after a moment it moves in tens.</dd>
+          <dt>½× and 2×</dt>
+          <dd>Half or double time, from the next bar.</dd>
+          <dt>Tap tempo</dt>
+          <dd>Tap four times on the beat: on the button, on the circle while it listens, on the drum grid while it plays, or with the T key. The drums take that tempo and that beat. While it listens, your first tap is “1”.</dd>
+          <dt>Move “1”</dt>
+          <dd>If the big hit at the start of each bar is on the wrong beat, press until it lands on your “1”.</dd>
+          <dt>Listen again</dt>
+          <dd>Drops the drums and finds your tempo afresh, for a new song or a big change of tempo.</dd>
+          <dt>Pause</dt>
+          <dd>Pauses the drums and the recording. Resume counts one bar of clicks, and both come back in on “1”.</dd>
+          <dt>End in 1 · 2 · 4 bars</dt>
+          <dd>The drums lift, build up and finish on one big hit, then you can listen back. Tap it again to carry on instead.</dd>
+          <dt>The red line</dt>
+          <dd>The drums are about to stop: you went quiet, or you pressed End. Play on before it runs out and they keep going.</dd>
+          <dt>Following you</dt>
+          <dd>While you play, the drums drift with you when you speed up or slow down a little (Settings → Follow my tempo). For a bigger change, use − and +, Tap tempo or Listen again.</dd>
+          <dt>Keys</dt>
+          <dd>Space pauses and resumes, Esc stops, T taps, 1, 2 and 4 end the song.</dd>
+        </dl>
+        <button class="primary block" value="close">Got it</button>
       </form>
     </dialog>
 
