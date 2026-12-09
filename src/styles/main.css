@@ -662,7 +662,14 @@ body[data-screen='jam'] .foot {
   overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+  /* Its rows follow the card's own width (see the @container rules). */
+  container-type: inline-size;
+}
+
+/* Rows keep their height: if they do not all fit, the card scrolls. */
+.controls > * {
+  flex: none;
 }
 
 @media (min-width: 900px), (orientation: landscape) and (max-height: 560px) {
@@ -673,16 +680,42 @@ body[data-screen='jam'] .foot {
 
   .controls {
     max-height: none;
-    justify-content: center;
-    gap: 14px;
   }
 }
 
-.stage-top {
+@media (min-width: 900px) and (min-height: 600px) {
+  .controls {
+    gap: 14px;
+    padding: 16px 18px;
+  }
+
+  .controls .chips.scroll {
+    margin: 0 -18px;
+    padding: 2px 18px 4px;
+  }
+}
+
+/* REC and what the drummer is doing sit up in the bar while jamming. */
+.jam-status {
+  display: none;
+}
+
+body[data-screen='jam'] .jam-status {
   display: flex;
-  justify-content: space-between;
   align-items: center;
-  flex: none;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 auto 0 14px;
+}
+
+@media (max-width: 560px) {
+  body[data-screen='jam'] .brand-name {
+    display: none;
+  }
+
+  body[data-screen='jam'] .jam-status {
+    margin-left: 10px;
+  }
 }
 
 .rec {
@@ -840,6 +873,8 @@ body[data-state='countdown'] #btn-tap-listen {
   display: flex;
   flex-direction: column;
   align-items: center;
+  /* Centred when the grid has all the room it wants; never cut at the top. */
+  justify-content: safe center;
   padding-top: 4px;
 }
 
@@ -994,9 +1029,10 @@ body[data-state='countdown'] #btn-tap-listen {
 .pad {
   position: relative;
   width: 100%;
-  flex: 1 1 auto;
-  min-height: 60px;
-  max-height: 170px;
+  /* The grid takes the room that is left, up to a point. */
+  flex: 1 1 0;
+  min-height: 44px;
+  max-height: 320px;
   cursor: pointer;
   touch-action: manipulation;
 }
@@ -1081,6 +1117,84 @@ body[data-state='paused'] .stage .tempo {
   scroll-padding: 14px;
 }
 
+/* Room to spare: every style in view at once. */
+@media (min-width: 900px) and (min-height: 600px), (min-width: 700px) and (min-height: 1000px) {
+  .controls .chips.scroll {
+    flex-wrap: wrap;
+    overflow: visible;
+    margin: 0;
+    padding: 0;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+.row-label svg {
+  display: none;
+  width: 20px;
+  height: 20px;
+}
+
+/* A narrow card (a phone, or the side column of a phone on its side): icons
+   stand in for the row names, each row is one line, and the rarer extras
+   (percussion, volume) are left to Settings. */
+@container (max-width: 440px) {
+  .row.inline {
+    gap: 8px;
+  }
+
+  .row.inline .row-label {
+    width: auto;
+    display: inline-flex;
+  }
+
+  .row.inline .row-label svg {
+    display: block;
+  }
+
+  .row.inline .lbl-text {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .row.inline .seg {
+    flex: 1;
+    flex-wrap: nowrap;
+  }
+
+  .row.inline .seg button {
+    flex: 1 1 auto;
+    padding: 7px 4px;
+    font-size: 0.88rem;
+    white-space: nowrap;
+  }
+
+  .controls .extras {
+    display: none;
+  }
+
+  .actions {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  .actions .pill {
+    justify-content: center;
+    padding: 9px 4px;
+    font-size: 0.86rem;
+    white-space: nowrap;
+  }
+
+  .actions .pill svg {
+    display: none;
+  }
+}
+
 .row.inline {
   flex-direction: row;
   align-items: center;
@@ -1121,6 +1235,12 @@ body[data-state='paused'] .stage .tempo {
   min-width: 160px;
   font-size: 0.92rem;
   color: var(--muted);
+}
+
+.sheet-vol {
+  padding: 10px 0 4px;
+  font-size: 0.95rem;
+  color: var(--text);
 }
 
 .actions {
@@ -1296,11 +1416,35 @@ body[data-state='paused'] .stage .tempo {
   }
 }
 
-@media (max-height: 640px) {
-  .controls {
-    max-height: 32dvh;
+/* A phone in a browser: the style line repeats the chosen chips, so it goes. */
+@media (max-height: 720px) and (max-width: 899px) {
+  .now {
+    display: none;
+  }
+}
+
+/* The narrowest phones: the tempo row tightens to fit. */
+@media (max-width: 380px) {
+  .tempo {
+    gap: 4px;
   }
 
+  .tbtn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .tbtn.step {
+    width: 50px;
+    height: 50px;
+  }
+
+  .bpm {
+    min-width: 92px;
+  }
+}
+
+@media (max-height: 640px) {
   .now {
     display: none;
   }

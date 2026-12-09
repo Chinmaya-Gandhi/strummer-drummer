@@ -38,6 +38,13 @@ export interface Recording {
 }
 
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+
+/** With ?debug in the address: the lock, the first "1" and each tempo correction, in the console. */
+const DEBUG = typeof location !== 'undefined' && /[?&]debug\b/.test(location.search);
+const r3 = (x: number) => Math.round(x * 1000) / 1000;
+function dbg(what: string, data: Record<string, unknown>): void {
+  if (DEBUG) console.log(`[sd] ${what} ${JSON.stringify(data)}`);
+}
 const MIN_BPM = 40;
 const MAX_BPM = 240;
 /** Seconds of count-in: a tick on "3", "2" and "1", then the beep to play on. */
@@ -567,6 +574,20 @@ export class JamController {
     const now = ctx.currentTime;
     const k = Math.ceil((now + 0.1 + rt + period - down) / barLen);
     const entry = down + Math.max(0, k) * barLen;
+    dbg('lock', {
+      bpm: r3(60 / period),
+      conf: r3(lock.confidence),
+      melodic: lock.melodic,
+      style: lock.style,
+      swing: r3(lock.feel.swing),
+      elapsed: r3(lock.elapsed),
+      down: r3(down),
+      now: r3(now),
+      rt: r3(rt),
+      entry: r3(entry),
+      strums: this.strums.length,
+      tapped,
+    });
     const spb = def.stepsPerBeat;
     this.clock = new GrooveClock({
       period,
@@ -654,6 +675,7 @@ export class JamController {
     if (this.settings.follow && this.follower && bar >= 1 && c.pendingPeriod === null) {
       const corr = this.follower.barEnd(c.period, c.bpb);
       if (corr) {
+        dbg('follow', { bar, nudgeMs: r3(corr.nudge * 1000), bpm: r3(60 / corr.period) });
         c.nudge(corr.nudge);
         c.setPeriod(clamp(corr.period, 60 / MAX_BPM, 60 / MIN_BPM));
         if (Math.abs(60 / c.period - this.lastInfoBpm) >= 0.5) this.emitInfo();
@@ -691,6 +713,13 @@ export class JamController {
     this.strums = [];
     // The lock's tempo is good to about 0.3%.
     const fit = fitGrid(strums, c.time, c.period, this.lockSwing > 0, 0.003 * c.period);
+    dbg('refine', {
+      t0: r3(c.time),
+      strums: strums.length,
+      bpm: r3(60 / c.period),
+      offsetMs: fit ? r3(fit.offset * 1000) : null,
+      toBpm: fit ? r3(60 / fit.period) : null,
+    });
     if (!fit || Math.abs(fit.period / c.period - 1) > 0.02) return;
     c.nudge(clamp(fit.offset, -0.04, 0.04));
     c.setPeriod(clamp(fit.period, 60 / MAX_BPM, 60 / MIN_BPM));

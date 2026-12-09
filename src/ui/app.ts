@@ -188,12 +188,16 @@ export function startApp(jam: JamController): void {
     refreshers.push(() => $$<HTMLInputElement>(`[data-toggle="${key}"]`).forEach((i) => (i.checked = s[key])));
   }
 
-  const volume = $<HTMLInputElement>('#volume');
-  volume.addEventListener('input', () => {
-    s.volume = Number(volume.value);
-    jam.applySettings();
-  });
-  refreshers.push(() => (volume.value = String(s.volume)));
+  // On the jam screen and in Settings (a phone's jam screen leaves it to Settings).
+  const volumes = $$<HTMLInputElement>('[data-volume]');
+  for (const v of volumes) {
+    v.addEventListener('input', () => {
+      s.volume = Number(v.value);
+      jam.applySettings();
+      for (const o of volumes) if (o !== v) o.value = v.value;
+    });
+  }
+  refreshers.push(() => volumes.forEach((v) => (v.value = String(s.volume))));
 
   // ---------- Settings dialog ----------
   const dialog = $<HTMLDialogElement>('#settings');

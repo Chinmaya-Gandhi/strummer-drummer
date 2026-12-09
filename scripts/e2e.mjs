@@ -10,6 +10,7 @@
 //
 //   node scripts/e2e.mjs [url]     (default: the live site)
 //   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum)
+//   E2E_DEBUG=1 node scripts/e2e.mjs [url]       (prints the app's timing log: locks, the first "1", tempo corrections)
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -17,7 +18,9 @@ import { PATTERNS, renderStrums } from './lib/guitar.mjs';
 import { renderMelody } from './lib/melody.mjs';
 import { readWav, writeWav16 } from './lib/wav.mjs';
 
-const url = process.argv[2] ?? 'https://chinmaya-gandhi.github.io/strummer-drummer/';
+const DEBUG = !!process.env.E2E_DEBUG;
+const base = process.argv[2] ?? 'https://chinmaya-gandhi.github.io/strummer-drummer/';
+const url = DEBUG ? base + (base.includes('?') ? '&' : '?') + 'debug' : base;
 const out = resolve('test-output/e2e');
 mkdirSync(out, { recursive: true });
 const BPM = 112;
@@ -67,7 +70,10 @@ async function begin(browser, { name, viewport, settings, cancelFirst = false, e
   const page = await ctx.newPage();
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('console', (m) => {
+    if (m.type() === 'error') errors.push(m.text());
+    else if (DEBUG && m.text().startsWith('[sd]')) console.log('       ' + m.text());
+  });
   await page.addInitScript((s) => localStorage.setItem('strummer-drummer:settings:v1', JSON.stringify(s)), settings);
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.screenshot({ path: `${out}/${name}-1-home.png`, fullPage: true });
@@ -162,6 +168,19 @@ async function hold(page, sel, ms) {
 
 const bpmNow = async (page) => Number(await page.textContent('#bpm'));
 
+/** How the jam screen uses its room: hidden controls, the drum grid's height, hidden styles. */
+const roomOf = (page) =>
+  page.evaluate(() => {
+    const ctl = document.querySelector('#screen-jam .controls');
+    const ch = document.querySelector('#screen-jam .chips');
+    return {
+      ctlOver: ctl.scrollHeight - ctl.clientHeight,
+      padH: Math.round(document.querySelector('#groove-pad').getBoundingClientRect().height),
+      chipsOver: ch.scrollWidth - ch.clientWidth,
+    };
+  });
+
+
 /** Jam 1: layout, holding +/−, pause and resume, and the End button's big finish. */
 async function phoneJam(browser) {
   const name = 'phone-mp3';
@@ -183,6 +202,9 @@ async function phoneJam(browser) {
   check(lay.sel === 'none', 'text cannot be selected');
   const chips = await page.$eval('#screen-jam .chips', (el) => ({ sw: el.scrollWidth, cw: el.clientWidth, ox: getComputedStyle(el).overflowX }));
   check(chips.sw > chips.cw && chips.ox === 'auto', `the styles scroll sideways (${chips.sw} px in ${chips.cw})`);
+  const room = await roomOf(page);
+  check(room.ctlOver <= 1, `the controls fit without scrolling (${room.ctlOver} px over)`);
+  check(room.padH >= 80, `the drum grid has room (${room.padH} px tall)`);
 
   // Hold +: one BPM at a time, then in tens.
   const before = await bpmNow(page);
@@ -255,6 +277,10 @@ async function laptopJam(browser) {
   await page.waitForTimeout(6000);
   const lay = await page.evaluate(() => ({ sh: document.scrollingElement.scrollHeight, h: innerHeight }));
   check(lay.sh <= lay.h + 1, `the jam fits the screen (${lay.sh} px tall, screen ${lay.h})`);
+  const room = await roomOf(page);
+  check(room.chipsOver <= 1, `every style is in view (${room.chipsOver} px hidden)`);
+  check(room.ctlOver <= 1, `the controls fit without scrolling (${room.ctlOver} px over)`);
+  check(room.padH >= 150, `the drum grid uses the room (${room.padH} px tall)`);
   await page.click('[data-end="4"]');
   check(await waitFor(page, '#stopline.on', 3000), 'End in 4 bars shows the red line');
   await page.screenshot({ path: `${out}/${name}-5-ending.png` });
