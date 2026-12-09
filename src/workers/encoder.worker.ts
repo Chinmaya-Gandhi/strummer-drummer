@@ -9,6 +9,8 @@ export type EncoderCommand =
   | { type: 'start'; opts: RecorderOptions; format: RecFormat }
   | { type: 'commit'; startFrame: number; guitarGain: number }
   | { type: 'delay'; frames: number }
+  | { type: 'pause'; frame: number }
+  | { type: 'resume'; frame: number }
   | { type: 'finish' };
 
 export type EncoderReply =
@@ -81,6 +83,12 @@ self.onmessage = (e: MessageEvent<EncoderCommand>) => {
       break;
     case 'delay':
       core?.setDelay(m.frames);
+      break;
+    case 'pause':
+      core?.pause(m.frame);
+      break;
+    case 'resume':
+      core?.resume(m.frame);
       break;
     case 'finish':
       finishing = true;

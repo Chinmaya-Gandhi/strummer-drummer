@@ -266,6 +266,18 @@ export class AudioEngine {
     this.encoder.postMessage({ type: 'delay', frames: Math.round(sec * this.ctx.sampleRate) } satisfies EncoderCommand);
   }
 
+  /** Leaves what the microphone hears from context time `time` on out of the recording. */
+  pauseRecording(time: number): void {
+    if (!this.ctx || !this.recording) return;
+    this.encoder.postMessage({ type: 'pause', frame: Math.round(time * this.ctx.sampleRate) } satisfies EncoderCommand);
+  }
+
+  /** Records again from context time `time` on. */
+  resumeRecording(time: number): void {
+    if (!this.ctx || !this.recording) return;
+    this.encoder.postMessage({ type: 'resume', frame: Math.round(time * this.ctx.sampleRate) } satisfies EncoderCommand);
+  }
+
   async stopRecording(): Promise<{ tracks: RecordedTrack[]; full: boolean }> {
     if (!this.recording) return { tracks: [], full: false };
     this.recording = false;

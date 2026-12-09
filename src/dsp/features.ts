@@ -1,4 +1,5 @@
 import { RealFFT, hann } from './fft';
+import { PitchTracker, type PitchFrame } from './melodic';
 
 /** One analysis frame (about 5–6 ms apart). */
 export interface FeatureFrame {
@@ -18,6 +19,10 @@ export interface FeatureFrame {
   band: number;
   /** 12-bin pitch-class profile (shared buffer: copy it to keep it). */
   chroma: Float32Array;
+  /** Level of 80 Hz – 4 kHz in dB, for notes that start by swelling (voice, flute). */
+  level: number;
+  /** Pitch from a longer frame, every other frame (shared object: copy it to keep it). */
+  pitch?: PitchFrame;
 }
 
 const GAMMA = 1000; // log compression knee (~ -60 dBFS)
@@ -61,6 +66,9 @@ export class FeatureExtractor {
   private readonly kChLo: number;
   private readonly kChHi: number;
   private readonly pcOfBin: Int8Array;
+  private readonly kLev0: number;
+  private readonly kLev1: number;
+  private readonly pitch: PitchTracker;
   private readonly chroma = new Float32Array(12);
   private readonly lowHist: number[] = [0, 0];
   // Low-pass biquad state
@@ -97,6 +105,10 @@ export class FeatureExtractor {
     this.kTonHi = Math.min(bins - 5, hz(2000));
     this.kChLo = Math.max(1, hz(130));
     this.kChHi = Math.min(bins - 1, hz(2100));
+    this.kLev0 = Math.max(1, hz(80));
+    this.kLev1 = Math.min(bins - 1, hz(4000));
+    // Twice the frame: about 43 ms, enough to tell a low voice's notes apart.
+    this.pitch = new PitchTracker(sampleRate, this.frameSize * 2);
     this.pcOfBin = new Int8Array(bins).fill(-1);
     for (let k = this.kChLo; k <= this.kChHi; k++) {
       const f = (k * sampleRate) / this.frameSize;
@@ -211,9 +223,19 @@ export class FeatureExtractor {
     }
     if (csum > 1e-9) for (let i = 0; i < 12; i++) chroma[i] /= csum;
 
+    let lev = 0;
+    for (let k = this.kLev0; k <= this.kLev1; k++) lev += mag[k] * mag[k];
+    const level = 10 * Math.log10(lev + 1e-12);
+
+    // Pitch every other frame, from the 2N samples ending where this frame ends.
+    let pitch: PitchFrame | undefined;
+    if (this.framesDone % 2 === 0 && this.written >= start + N && start >= N) {
+      pitch = this.pitch.analyze(ring, start - N, mask, (this.baseFrame + start) / this.sampleRate - DETECTION_BIAS_SEC);
+    }
+
     this.framesDone++;
     const time = (this.baseFrame + start + N / 2) / this.sampleRate - DETECTION_BIAS_SEC;
-    this.onFrame({ time, flux, low, high, rms: rmsV, tonal, band, chroma });
+    this.onFrame({ time, flux, low, high, rms: rmsV, tonal, band, chroma, level, pitch });
   }
 }
 
@@ -227,6 +249,8 @@ export interface Onset {
   high: number;
   /** Strength relative to the recent loudest onset (0..1). */
   rel: number;
+  /** Found by a change of pitch or a rise in level, not by a burst of new sound. */
+  mel?: boolean;
 }
 
 /**

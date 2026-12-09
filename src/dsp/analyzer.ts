@@ -2,6 +2,7 @@ import type { Feel, StyleId } from '../music/types';
 import { FeatureExtractor, OnsetPicker, type FeatureFrame, type Onset } from './features';
 import { analyzeBars, estimateTempo, type TempoEstimate } from './tempo';
 import { analyzeFeel, suggestStyle } from './feel';
+import { LevelRiseDetector, NoteChangeDetector, type MelodicOnset } from './melodic';
 
 export type AnalyzerMode = 'idle' | 'listen' | 'play' | 'calibrate';
 
@@ -27,6 +28,8 @@ export interface LockResult {
   onsetCount: number;
   /** Meter evidence: accent contrast for 3 and 4 beats per bar. */
   barScores: { s3: number; s4: number };
+  /** Most notes were found by pitch or level (voice, flute, whistle), not as strums. */
+  melodic: boolean;
 }
 
 export type AnalyzerEvent =
@@ -37,6 +40,8 @@ export type AnalyzerEvent =
   | { type: 'lock'; lock: LockResult };
 
 const WINDOW_SEC = 10;
+/** Two onsets closer than this are one note. */
+const SAME_NOTE_SEC = 0.045;
 const KEEP_SEC = 12;
 /** Wait at most this long for a confident lock, then go with the best guess. */
 export const MAX_LISTEN_SEC = 9.5;
@@ -61,12 +66,31 @@ export class Analyzer {
   private readonly rms: Float32Array;
   private readonly tonal: Float32Array;
   private readonly chroma: Float32Array;
+  /** Melodic note starts, added to the flux curve the tempo is found in. */
+  private readonly mel: Float32Array;
+  private readonly levelRise: LevelRiseDetector;
+  private readonly noteChange: NoteChangeDetector;
+  /** Melodic onsets wait a moment, so that a strum found at the same time wins. */
+  private pendingMel: { on: MelodicOnset; due: number }[] = [];
+  private melEnv = 0;
+  private readonly melDecay: number;
+  private readonly bumpSigma: number;
+  /** Sounding pitch frames this listening round, and how many had one clear pitch. */
+  private voiced = { n: 0, single: 0 };
+  private pitchLoud = -Infinity;
   private count = 0;
   private now = 0;
   private onsets: Onset[] = [];
   private events: AnalyzerEvent[] = [];
+  /** First note this round, melodic ones included. */
   private firstOnset = NaN;
+  /** First strum or struck note this round (melodic ones left out). */
+  private firstHard = NaN;
   private lastOnset = -Infinity;
+  /** Melodic onsets not yet reported: they are only once the input is clearly a tune. */
+  private melBacklog: Onset[] = [];
+  /** Whether the drums are following a tune (decided when listening ends). */
+  private melodicPlay = false;
   private lastEstimate = -Infinity;
   private history: TempoEstimate[] = [];
   private locked = false;
@@ -91,11 +115,18 @@ export class Analyzer {
     this.rms = new Float32Array(this.cap);
     this.tonal = new Float32Array(this.cap);
     this.chroma = new Float32Array(this.cap * 12);
+    this.mel = new Float32Array(this.cap);
+    this.levelRise = new LevelRiseDetector(this.fps);
+    // Pitch comes every other frame.
+    this.noteChange = new NoteChangeDetector(2 / this.fps);
+    this.melDecay = Math.pow(0.5, 1 / (2.5 * this.fps));
+    this.bumpSigma = Math.max(1, Math.round(0.011 * this.fps));
     this.fx.onFrame = (f) => this.onFrame(f);
   }
 
   /** `from`: ignore onsets before this time (in context seconds). */
   setMode(mode: AnalyzerMode, from = -Infinity): void {
+    if (mode === 'play' && this.mode === 'listen') this.melodicPlay = this.isMelodic();
     if (mode === 'listen') this.resetListen();
     this.mode = mode;
     this.heardFrom = from;
@@ -105,11 +136,25 @@ export class Analyzer {
   startedAt(time: number): void {
     if (this.mode !== 'listen' || this.locked) return;
     if (Number.isNaN(this.firstOnset) || time < this.firstOnset) this.firstOnset = time;
+    if (Number.isNaN(this.firstHard) || time < this.firstHard) this.firstHard = time;
     this.lastOnset = Math.max(this.lastOnset, time);
   }
 
+  /** One clear pitch most of the time: a voice, flute or whistle rather than chords. */
+  private isMelodic(): boolean {
+    return this.voiced.n >= 20 && this.voiced.single >= 0.5 * this.voiced.n;
+  }
+
+  private melodicNow(): boolean {
+    if (this.mode === 'listen') return this.isMelodic();
+    return this.mode === 'play' && this.melodicPlay;
+  }
+
   resetListen(): void {
+    this.voiced = { n: 0, single: 0 };
     this.firstOnset = NaN;
+    this.firstHard = NaN;
+    this.melBacklog = [];
     this.history = [];
     this.locked = false;
     this.lastEstimate = -Infinity;
@@ -141,6 +186,7 @@ export class Analyzer {
     this.rms[i] = f.rms;
     this.tonal[i] = f.tonal;
     this.chroma.set(f.chroma, i * 12);
+    this.mel[i] = 0;
     this.count++;
     this.now = f.time;
 
@@ -179,12 +225,13 @@ export class Analyzer {
 
     const on = this.picker.push(f);
     if (on && on.time >= this.heardFrom) {
-      this.onsets.push(on);
-      while (this.onsets.length && this.onsets[0].time < f.time - KEEP_SEC) this.onsets.shift();
-      this.lastOnset = on.time;
-      if (this.mode !== 'idle') this.events.push({ type: 'onset', onset: on });
-      if (this.mode === 'listen' && Number.isNaN(this.firstOnset)) this.firstOnset = on.time;
+      // A strum takes the place of a melodic onset found at the same time.
+      this.onsets = this.onsets.filter((o) => !o.mel || Math.abs(o.time - on.time) >= SAME_NOTE_SEC);
+      this.melBacklog = this.melBacklog.filter((o) => Math.abs(o.time - on.time) >= SAME_NOTE_SEC);
+      this.addOnset(on);
     }
+    this.melodic(f);
+    this.flushMel();
 
     if (this.mode === 'listen' && !this.locked && f.time - this.lastEstimate >= 0.25) {
       this.lastEstimate = f.time;
@@ -192,8 +239,82 @@ export class Analyzer {
     }
   }
 
+  private nearOnset(t: number): boolean {
+    for (let k = this.onsets.length - 1; k >= 0; k--) {
+      const d = this.onsets[k].time - t;
+      if (Math.abs(d) < SAME_NOTE_SEC) return true;
+      if (d < -1) break;
+    }
+    return false;
+  }
+
+  private addOnset(on: Onset): void {
+    // Melodic onsets arrive late: keep the list in time order.
+    let k = this.onsets.length;
+    while (k > 0 && this.onsets[k - 1].time > on.time) k--;
+    this.onsets.splice(k, 0, on);
+    while (this.onsets.length && this.onsets[0].time < this.now - KEEP_SEC) this.onsets.shift();
+    this.lastOnset = Math.max(this.lastOnset, on.time);
+    if (this.mode === 'listen' && (Number.isNaN(this.firstOnset) || on.time < this.firstOnset)) this.firstOnset = on.time;
+    if (on.mel) {
+      if (this.mode !== 'idle') this.melBacklog.push(on);
+      return;
+    }
+    if (this.mode === 'listen' && (Number.isNaN(this.firstHard) || on.time < this.firstHard)) this.firstHard = on.time;
+    if (this.mode !== 'idle') this.events.push({ type: 'onset', onset: on });
+  }
+
+  /** Reports melodic onsets once the input is clearly a tune; drops stale ones until then. */
+  private flushMel(): void {
+    if (!this.melBacklog.length) return;
+    if (this.melodicNow()) {
+      for (const on of this.melBacklog) this.events.push({ type: 'onset', onset: on });
+      this.melBacklog = [];
+    } else {
+      while (this.melBacklog.length && this.melBacklog[0].time < this.now - 8) this.melBacklog.shift();
+    }
+  }
+
+  /** Voice, flute, whistle: notes found by a rise in level or a change of pitch. */
+  private melodic(f: FeatureFrame): void {
+    this.melEnv *= this.melDecay;
+    if (this.mode === 'calibrate') return;
+    const found: MelodicOnset[] = [];
+    const lr = this.levelRise.push(f.time, f.level);
+    if (lr) found.push(lr);
+    if (f.pitch) {
+      const p = f.pitch;
+      const nc = this.noteChange.push(p);
+      if (nc) found.push(nc);
+      this.pitchLoud = Math.max(p.db, this.pitchLoud - 12 / this.fps);
+      if (this.mode === 'listen' && p.time >= this.heardFrom && p.db > this.pitchLoud - 30 && p.db > -85) {
+        this.voiced.n++;
+        if (p.harm >= 0.55) this.voiced.single++;
+      }
+    }
+    for (const m of found) if (m.time >= this.heardFrom) this.pendingMel.push({ on: m, due: f.time + 0.03 });
+    while (this.pendingMel.length && this.pendingMel[0].due <= f.time) {
+      const { on: m } = this.pendingMel.shift()!;
+      if (this.nearOnset(m.time)) continue;
+      this.melEnv = Math.max(this.melEnv, m.strength);
+      // Its place in the ring buffer: a bump on the curve the tempo is found in.
+      const back = Math.round((this.now - m.time) * this.fps);
+      const at = this.count - 1 - back;
+      // As wide as a singer's timing is loose (about ±20 ms), so that the
+      // beat's period still lines notes up.
+      const sig = this.bumpSigma;
+      for (let d = -2 * sig; d <= 2 * sig; d++) {
+        const k = at + d;
+        if (k < Math.max(0, this.count - this.cap) || k >= this.count) continue;
+        this.mel[k % this.cap] += m.strength * Math.exp(-0.5 * (d / sig) ** 2);
+      }
+      const low = at >= 0 && at >= this.count - this.cap ? this.low[at % this.cap] : 0;
+      this.addOnset({ time: m.time, strength: m.strength, low, high: 0, rel: Math.min(1, m.strength / Math.max(1e-6, this.melEnv)), mel: true });
+    }
+  }
+
   /** Copies the frames between t0 and t1 out of the ring buffer. */
-  private window(t0: number, t1: number) {
+  private window(t0: number, t1: number, melodic: boolean) {
     const total = Math.min(this.count, this.cap);
     const first = this.count - total;
     let a = first;
@@ -208,7 +329,7 @@ export class Analyzer {
     const chroma = new Float32Array(n * 12);
     for (let k = 0; k < n; k++) {
       const i = (a + k) % this.cap;
-      flux[k] = this.flux[i];
+      flux[k] = melodic ? this.flux[i] + this.mel[i] : this.flux[i];
       low[k] = this.low[i];
       rms[k] = this.rms[i];
       tonal[k] = this.tonal[i];
@@ -219,19 +340,23 @@ export class Analyzer {
   }
 
   private tryLock(now: number): void {
-    if (Number.isNaN(this.firstOnset)) return;
+    // Melodic onsets count only when the input is a tune: on a guitar they
+    // would add noise to strums that are found well already.
+    const melodic = this.isMelodic();
+    const first = melodic ? this.firstOnset : this.firstHard;
+    if (Number.isNaN(first)) return;
     // The player stopped before we locked: start over.
     if (now - this.lastOnset > 3) {
       this.resetListen();
       return;
     }
-    const elapsed = now - this.firstOnset;
-    const from = Math.max(this.firstOnset - 0.3, now - WINDOW_SEC);
-    const ons = this.onsets.filter((o) => o.time >= from && o.time <= now);
+    const elapsed = now - first;
+    const from = Math.max(first - 0.3, now - WINDOW_SEC);
+    const ons = this.onsets.filter((o) => o.time >= from && o.time <= now && (melodic || !o.mel));
     if (ons.length < 5 || elapsed < 2.4) return;
 
-    const w = this.window(from, now);
-    const est = estimateTempo({ fps: this.fps, startTime: w.startTime, flux: w.flux, low: w.low, onsets: ons });
+    const w = this.window(from, now, melodic);
+    const est = estimateTempo({ fps: this.fps, startTime: w.startTime, flux: w.flux, low: w.low, onsets: ons, melodic });
     if (!est) return;
     this.events.push({ type: 'estimate', time: now, bpm: est.bpm, confidence: est.confidence, elapsed, onsets: ons.length });
     this.history.push(est);
@@ -247,14 +372,14 @@ export class Analyzer {
     const forced = elapsed >= MAX_LISTEN_SEC;
     if (!((stable && enoughTime && good) || forced)) return;
 
-    const bars = analyzeBars({ fps: this.fps, startTime: w.startTime, flux: w.flux, low: w.low, chroma: w.chroma, beats: est.beats, firstOnset: this.firstOnset });
+    const bars = analyzeBars({ fps: this.fps, startTime: w.startTime, flux: w.flux, low: w.low, chroma: w.chroma, beats: est.beats, firstOnset: first, melodic });
     const rmsAt = (t: number) => {
       const k = Math.round((t - w.startTime) * this.fps);
       return k >= 0 && k < w.n ? w.rms[k] : 0;
     };
     const lastBeat = est.beats[est.beats.length - 1];
     const feel = analyzeFeel({ onsets: ons, beatTime: lastBeat, period: est.period, rmsAt });
-    const style = suggestStyle(feel, est.bpm, bars.beatsPerBar);
+    const style = suggestStyle(feel, est.bpm, bars.beatsPerBar, melodic);
 
     const sorted = (a: Float32Array) => Array.from(a).filter((v) => v > 0).sort((x, y) => x - y);
     const rmsSorted = sorted(w.rms);
@@ -277,6 +402,7 @@ export class Analyzer {
         guitarTonal: w.n ? w.tonal.reduce((a, b) => a + b, 0) / w.n : 0,
         onsetCount: ons.length,
         barScores: { s3: +bars.score3.toFixed(2), s4: +bars.score4.toFixed(2) },
+        melodic,
       },
     });
   }

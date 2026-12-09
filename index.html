@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Strummer Drummer: a drummer that listens to your guitar</title>
+    <title>Strummer Drummer: a drummer that listens to you play</title>
     <meta
       name="description"
-      content="Free, no sign-up web app. Play your guitar and a drummer joins in within seconds on drum kit, bongos or cajón, with shakers and tambourine when it fits. Record your jam as MP3 or WAV."
+      content="Free, no sign-up web app. Strum, sing, hum or play any instrument and a drummer joins in within seconds on drum kit, bongos or cajón, with shakers and tambourine when it fits. Record your jam as MP3 or WAV."
     />
     <meta name="theme-color" content="#0d0a12" />
     <meta name="color-scheme" content="dark" />
@@ -15,7 +15,7 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta property="og:type" content="website" />
     <meta property="og:title" content="Strummer Drummer" />
-    <meta property="og:description" content="Play guitar. A drummer joins in. Free, in your browser, no sign-up." />
+    <meta property="og:description" content="Play, sing or hum. A drummer joins in. Free, in your browser, no sign-up." />
     <meta property="og:url" content="https://chinmaya-gandhi.github.io/strummer-drummer/" />
     <meta property="og:image" content="https://chinmaya-gandhi.github.io/strummer-drummer/og-image.png" />
     <meta property="og:image:width" content="1200" />
@@ -37,6 +37,9 @@
         <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21m-3.5 0h7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
       </symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" /></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" /><rect x="13.8" y="5" width="4.2" height="14" rx="1.4" fill="currentColor" /></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z" fill="currentColor" /></symbol>
+      <symbol id="i-end" viewBox="0 0 24 24"><path d="M4 18h3.5L12 6l4.5 12H20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" /></symbol>
       <symbol id="i-gear" viewBox="0 0 24 24">
         <path
           fill="none"
@@ -83,10 +86,10 @@
         <!-- Home -->
         <section id="screen-home" class="screen" aria-labelledby="home-title">
           <div class="hero">
-            <h1 id="home-title">Play guitar.<br /><span class="grad">A drummer joins in.</span></h1>
+            <h1 id="home-title">Play, sing or hum.<br /><span class="grad">A drummer joins in.</span></h1>
             <p class="lede">
-              Strum a steady rhythm. In about five seconds a drummer finds your tempo and plays along, on drum kit, bongos or
-              cajón, with shaker and tambourine when the song lifts.
+              Strum a guitar, sing, hum, or play piano or flute at a steady pace. In about five seconds a drummer finds your
+              tempo and style and plays along, on drum kit, bongos or cajón, with shaker and tambourine when the song lifts.
             </p>
             <div class="start-wrap">
               <button id="btn-start" class="start-btn" type="button">
@@ -118,11 +121,11 @@
 
           <ol class="how">
             <li><b>Tap Start</b> and allow the microphone.</li>
-            <li><b>Play</b> on the high beep after 3, 2, 1. The drums come in on your next “1”, and follow you as you go.</li>
-            <li><b>Stop</b> to listen back and download your jam.</li>
+            <li><b>Play</b> on the high beep after 3, 2, 1: strum, sing, hum or play. The drums come in on your next “1” and follow you as you go.</li>
+            <li><b>Pause</b> any time, or <b>End</b> with a big finish, then listen back and download your jam.</li>
           </ol>
           <p class="tip">
-            Tip: wired headphones give the cleanest recording. On speakers, keep the phone a metre or two from the guitar.
+            Tip: wired headphones give the cleanest recording. On speakers, keep the phone a metre or two from your instrument.
           </p>
         </section>
 
@@ -131,19 +134,19 @@
           <div class="jam-grid">
             <div class="stage card">
               <div class="stage-top">
-                <span class="rec" id="rec" title="Recording"><i aria-hidden="true"></i>REC <time id="rec-time">0:00</time></span>
+                <span class="rec" id="rec" title="Recording"><i aria-hidden="true"></i><span id="rec-label">REC</span> <time id="rec-time">0:00</time></span>
                 <span class="badge" id="state-badge">Listening</span>
               </div>
 
               <div class="listen-view" id="listen-view">
-                <div class="orb">
+                <div class="orb" id="orb-pad" title="Tap here on the beat">
                   <canvas id="orb" aria-hidden="true"></canvas>
                   <div class="orb-text" id="orb-text" aria-live="polite">
                     <strong id="listen-title">Listening…</strong>
-                    <span id="listen-sub">Play a steady rhythm</span>
+                    <span id="listen-sub">Play, sing or hum in time</span>
                   </div>
                 </div>
-                <button id="btn-tap-listen" class="pill" type="button">
+                <button id="btn-tap-listen" class="pill" type="button" title="Tap 4 times on the beat to start the drums">
                   <svg aria-hidden="true"><use href="#i-tap" /></svg> Tap the beat instead
                 </button>
               </div>
@@ -151,53 +154,76 @@
               <div class="play-view" id="play-view" hidden>
                 <div class="tempo">
                   <button class="tbtn" type="button" data-tempo="half" title="Half time" aria-label="Half time">½×</button>
-                  <button class="tbtn" type="button" data-tempo="-1" title="Slower" aria-label="One BPM slower">−</button>
+                  <button class="tbtn step" type="button" data-tempo="-1" title="Slower. Hold to keep going, in tens after a moment" aria-label="Slower">−</button>
                   <div class="bpm"><output id="bpm" aria-live="polite">120</output><small>BPM</small></div>
-                  <button class="tbtn" type="button" data-tempo="+1" title="Faster" aria-label="One BPM faster">+</button>
+                  <button class="tbtn step" type="button" data-tempo="+1" title="Faster. Hold to keep going, in tens after a moment" aria-label="Faster">+</button>
                   <button class="tbtn" type="button" data-tempo="double" title="Double time" aria-label="Double time">2×</button>
                 </div>
                 <div class="beats" id="beats" aria-hidden="true"></div>
                 <p class="now" id="now-playing" aria-live="polite"></p>
-                <canvas id="groove" class="groove" aria-hidden="true"></canvas>
+                <div class="stopline" id="stopline" aria-hidden="true"><i></i></div>
+                <div class="pad" id="groove-pad" title="Tap here on the beat to re-time the drums">
+                  <canvas id="groove" class="groove" aria-hidden="true"></canvas>
+                </div>
                 <div class="legend" aria-hidden="true">
                   <span style="--c: #ffd36b">Cymbals</span><span style="--c: #ff6b8b">Snare</span><span style="--c: #ff9a4d">Bass</span
                   ><span style="--c: #4fe3c8">Percussion</span>
                 </div>
               </div>
               <p class="hint" id="jam-hint" aria-live="polite"></p>
+
+              <div class="overlay" id="overlay" hidden>
+                <strong id="overlay-title">Paused</strong>
+                <span id="overlay-sub"></span>
+              </div>
             </div>
 
             <div class="controls card">
-              <div class="row">
-                <span class="row-label" id="lbl-style2">Style</span>
-                <div class="chips scroll" data-control="style" role="group" aria-labelledby="lbl-style2"></div>
-              </div>
-              <div class="row">
-                <span class="row-label" id="lbl-inst2">Drummer plays</span>
+              <div class="chips scroll" data-control="style" role="group" aria-label="Style"></div>
+              <div class="row inline">
+                <span class="row-label" id="lbl-inst2">Drums</span>
                 <div class="seg" data-control="instrument" role="group" aria-labelledby="lbl-inst2"></div>
               </div>
-              <div class="row">
+              <div class="row inline">
                 <span class="row-label" id="lbl-energy">Energy</span>
                 <div class="seg" data-control="energy" role="group" aria-labelledby="lbl-energy"></div>
               </div>
               <div class="row split">
                 <label class="switch"><input type="checkbox" data-toggle="percussion" /><span></span>Extra percussion</label>
                 <label class="vol"
-                  >Drums<input id="volume" type="range" min="0" max="1.5" step="0.05" aria-label="Drums volume"
+                  >Volume<input id="volume" type="range" min="0" max="1.5" step="0.05" aria-label="Drums volume"
                 /></label>
               </div>
               <div class="actions">
-                <button id="btn-tap" class="pill" type="button"><svg aria-hidden="true"><use href="#i-tap" /></svg> Tap tempo</button>
+                <button id="btn-tap" class="pill" type="button" title="Tap 4 times on the beat: sets the tempo and where the beat falls">
+                  <svg aria-hidden="true"><use href="#i-tap" /></svg> Tap tempo
+                </button>
                 <button id="btn-one" class="pill" type="button" title="Press until the big hit lands on your “1”">
                   <svg aria-hidden="true"><use href="#i-one" /></svg> Move “1”
                 </button>
-                <button id="btn-relisten" class="pill" type="button"><svg aria-hidden="true"><use href="#i-again" /></svg> Listen again</button>
+                <button id="btn-relisten" class="pill" type="button" title="Drop the drums and find your tempo again">
+                  <svg aria-hidden="true"><use href="#i-again" /></svg> Listen again
+                </button>
               </div>
             </div>
           </div>
-          <button id="btn-stop" class="stop-btn" type="button">
-            <svg aria-hidden="true"><use href="#i-stop" /></svg> <span class="stop-label">Stop &amp; listen back</span>
-          </button>
+
+          <div class="dock" id="dock">
+            <div class="end" role="group" aria-labelledby="lbl-end" title="A build-up, one big hit, then listen back. Tap again to call it off.">
+              <span class="end-label" id="lbl-end"><svg aria-hidden="true"><use href="#i-end" /></svg>End in</span>
+              <button type="button" data-end="1">1 bar</button>
+              <button type="button" data-end="2">2 bars</button>
+              <button type="button" data-end="4">4 bars</button>
+            </div>
+            <div class="dock-main">
+              <button id="btn-pause" class="pause-btn" type="button">
+                <svg aria-hidden="true"><use href="#i-pause" /></svg><span class="pause-label">Pause</span>
+              </button>
+              <button id="btn-stop" class="stop-btn" type="button">
+                <svg aria-hidden="true"><use href="#i-stop" /></svg> <span class="stop-label">Stop &amp; listen back</span>
+              </button>
+            </div>
+          </div>
         </section>
 
         <!-- Saving -->

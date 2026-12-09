@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { STYLES, STYLE_ORDER } from '../src/music/styles';
-import { Drummer, mainPart, parsePattern } from '../src/music/groove';
+import { Drummer, buildUp, mainPart, parsePattern, type Hit } from '../src/music/groove';
 import type { InstrumentId, Intensity } from '../src/music/types';
 import { VOICE_IDS } from '../src/music/voices';
 import { SAMPLE_MANIFEST } from '../src/audio/sample-manifest';
@@ -91,5 +91,96 @@ describe('drummer', () => {
     expect(d.stepsPerBeat).toBe(4);
     d.startBar(1);
     expect(d.stepsPerBeat).toBe(3);
+  });
+});
+
+describe('big finish', () => {
+  /** Plays bar `bar` and returns its hits, step by step (until the drums stop). */
+  const play = (d: Drummer, bar: number) => {
+    d.startBar(bar);
+    const out: Hit[][] = [];
+    for (let s = 0; s < d.stepsPerBar && !d.ended; s++) out.push(d.hits(bar, s, 0.5));
+    return out;
+  };
+  const meanVel = (bars: Hit[][][]) => {
+    const v = bars.flat(2).map((h) => h.vel);
+    return v.reduce((a, b) => a + b, 0) / v.length;
+  };
+
+  for (const inst of INSTRUMENTS) {
+    for (const style of ['pop', 'waltz', 'shuffle'] as const) {
+      it(`${style} on ${inst}: lifts, builds up, one big hit, then stops`, () => {
+        const d = new Drummer({ style, instrument: inst, intensity: 1, percussion: true }, rng(3));
+        const normal = [play(d, 0), play(d, 1)];
+        d.endAt(5);
+        const lift = [play(d, 2), play(d, 3)];
+        expect(meanVel(lift)).toBeGreaterThan(meanVel(normal));
+        const build = play(d, 4);
+        const spb = d.stepsPerBeat;
+        const bpb = d.beatsPerBar;
+        // Every step of the beat before the last one, then down into the hit.
+        for (let s = (bpb - 2) * spb; s < bpb * spb; s++) expect(build[s].length, `step ${s}`).toBeGreaterThan(0);
+        const loudest = (hs: Hit[]) => Math.max(...hs.map((h) => h.vel));
+        expect(loudest(build[bpb * spb - 1])).toBeGreaterThan(loudest(build[(bpb - 2) * spb]));
+        expect(d.ended).toBe(false);
+        const hit = play(d, 5);
+        // The hit on "1", and nothing after it.
+        expect(hit.length).toBe(1);
+        expect(d.ended).toBe(true);
+        const voices = hit[0].map((h) => h.voice);
+        if (inst === 'kit') for (const v of ['kick', 'crash', 'snare']) expect(voices).toContain(v);
+        else expect(voices.length).toBeGreaterThanOrEqual(2);
+        expect(voices).toContain('tambourine');
+      });
+    }
+  }
+
+  it('builds up a whole bar on any grid', () => {
+    for (const inst of INSTRUMENTS) {
+      for (const [spb, bpb] of [[4, 4], [3, 4], [4, 3], [3, 3]]) {
+        const lanes = buildUp(inst, spb, bpb);
+        expect(lanes.length).toBeGreaterThan(1);
+        for (const l of lanes) expect(l.steps.length).toBe(spb * bpb);
+        // Something on every beat.
+        for (let b = 0; b < bpb; b++) expect(lanes.some((l) => l.steps[b * spb])).toBe(true);
+      }
+    }
+  });
+
+  it('goes back to the groove if called off before the last hit', () => {
+    const d = new Drummer({ style: 'pop', instrument: 'kit', intensity: 2, percussion: false }, rng(5));
+    play(d, 0);
+    d.endAt(3);
+    play(d, 1);
+    expect(d.cancelFinale()).toBe(true);
+    expect(d.finaleBar).toBeNull();
+    const next = play(d, 2);
+    // Back in with a crash, and on it goes.
+    expect(next[0].map((h) => h.voice)).toContain('crash');
+    play(d, 3);
+    play(d, 4);
+    expect(d.ended).toBe(false);
+  });
+
+  it('cannot call off the last hit once it is played', () => {
+    const d = new Drummer({ style: 'rock', instrument: 'cajon', intensity: 2, percussion: false }, rng(6));
+    play(d, 0);
+    d.endAt(1);
+    play(d, 1);
+    expect(d.ended).toBe(true);
+    expect(d.cancelFinale()).toBe(false);
+  });
+
+  it('comes back in on "1" with a crash after a pause', () => {
+    const d = new Drummer({ style: 'pop', instrument: 'kit', intensity: 2, percussion: false }, rng(7));
+    play(d, 0);
+    d.endAt(1);
+    play(d, 1);
+    expect(d.ended).toBe(true);
+    d.restart();
+    const back = play(d, 0);
+    expect(d.ended).toBe(false);
+    expect(back.length).toBe(d.stepsPerBar);
+    expect(back[0].map((h) => h.voice)).toContain('crash');
   });
 });

@@ -333,6 +333,69 @@ describe('RecorderCore', () => {
     expect(g.duration).toBeCloseTo(1, 2);
   });
 
+  describe('pause', () => {
+    /** About `seconds` of a steady 0.4 on the microphone, from context frame 1000. Returns the frames pushed. */
+    const steady = (core: RecorderCore, seconds: number) => {
+      let f = 0;
+      for (; f < seconds * 48000; f += 512) {
+        core.push(1000 + f, new Float32Array(512).fill(0.4), new Float32Array(512), new Float32Array(512));
+      }
+      return f;
+    };
+
+    it('leaves the paused stretch out and fades across the join', () => {
+      const core = new RecorderCore(opts(), wav);
+      core.commit(1000, 1);
+      core.pause(1000 + 48000);
+      core.resume(1000 + 96000);
+      const pushed = steady(core, 3);
+      const G = readWav(core.finish()[0].data).data;
+      // Three seconds in, one of them paused.
+      expect(G.length).toBe(pushed - 48000);
+      expect(G[47000]).toBeCloseTo(0.4, 2);
+      expect(G[49000]).toBeCloseTo(0.4, 2);
+      // Faded to silence at the join, both sides of it.
+      expect(Math.abs(G[47999])).toBeLessThan(0.01);
+      expect(Math.abs(G[48000])).toBeLessThan(0.01);
+      expect(G[47999 - 288]).toBeGreaterThan(0.15);
+      expect(G[47999 - 288]).toBeLessThan(0.25);
+    });
+
+    it('pauses before the recording is kept, too', () => {
+      const core = new RecorderCore(opts({ tracks: 'mix' }), wav);
+      core.pause(1000 + 48000);
+      core.resume(1000 + 96000);
+      const pushed = steady(core, 3);
+      core.commit(1000, 1);
+      expect(readWav(core.finish()[0].data).data.length).toBe(2 * (pushed - 48000));
+    });
+
+    it('stays paused when paused again before a resume comes', () => {
+      const core = new RecorderCore(opts(), wav);
+      core.commit(1000, 1);
+      core.pause(1000 + 48000);
+      // Counting back in, then paused again before the drums came back.
+      core.resume(1000 + 96000);
+      core.pause(1000 + 72000);
+      steady(core, 3);
+      expect(core.paused).toBe(true);
+      expect(readWav(core.finish()[0].data).data.length).toBe(48000);
+    });
+
+    it('keeps the drums in line with the guitar across a pause', () => {
+      const core = new RecorderCore(opts({ delayFrames: 2400 }), wav);
+      core.commit(1000, 1);
+      core.pause(1000 + 24000);
+      core.resume(1000 + 48000);
+      // Guitar at 60000, the drum heard with it rendered 2400 frames earlier.
+      feed(core, 2, [60000], [57600]);
+      const [g, d] = core.finish();
+      const at = 60000 - 24000;
+      expect(firstAbove(readWav(g.data).data, 1, 0)).toBe(at);
+      expect(firstAbove(readWav(d.data).data, 2, 0)).toBe(at);
+    });
+  });
+
   it('limits peaks', () => {
     const lim = new Limiter(48000, 0.89);
     const x = new Float32Array(4800).map((_, i) => 1.6 * Math.sin(i / 7));

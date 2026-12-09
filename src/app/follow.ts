@@ -193,6 +193,19 @@ export class PresenceMonitor {
     return this.quietSince === null ? 0 : Math.max(0, now - this.quietSince);
   }
 
+  /** When the guitar went quiet (null while it plays). */
+  get since(): number | null {
+    return this.quietSince;
+  }
+
+  /** After a pause: what happened before it no longer counts. */
+  restart(): void {
+    this.quietSince = null;
+    this.barSum = 0;
+    this.barRms = 0;
+    this.barN = 0;
+  }
+
   /** Mean loudness and tonal energy since the last call, relative to the baseline. */
   takeBarLevel(): BarLevel | null {
     if (!this.barN) return null;

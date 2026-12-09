@@ -2,17 +2,22 @@ import { JamController, type JamInfo, type JamState } from '../app/controller';
 import { MicError } from '../audio/engine';
 import type { RecordedTrack } from '../audio/mixdown';
 import { INSTRUMENT_NAMES, STYLES, STYLE_ORDER } from '../music/styles';
-import type { Intensity } from '../music/types';
+import type { Intensity, StyleId } from '../music/types';
 import { MAX_LISTEN_SEC } from '../dsp/analyzer';
 import type { Settings } from '../settings';
 import { BeatDots, GrooveView, Orb } from './visuals';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
 const $$ = <T extends HTMLElement = HTMLElement>(sel: string) => [...document.querySelectorAll<T>(sel)];
+const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 
 type Opt<T> = { value: T; label: string; title?: string };
 
 const ENERGY_NAMES: Record<Intensity, string> = { 1: 'soft', 2: 'medium', 3: 'full' };
+
+/** Styles in the order people most likely want them: everyday grooves first. */
+const LIKELY: StyleId[] = ['pop', 'rock', 'ballad', 'folk', 'country', 'shuffle', 'waltz', 'reggae', 'funk', 'lofi', 'sixeight', 'disco'];
+const CHIP_ORDER: StyleId[] = [...LIKELY.filter((id) => STYLE_ORDER.includes(id)), ...STYLE_ORDER.filter((id) => !LIKELY.includes(id))];
 
 const MIC_HELP: Record<string, string> = {
   denied: 'Microphone blocked. Allow it from the icon in the address bar, then tap Start again.',
@@ -27,6 +32,17 @@ export function startApp(jam: JamController): void {
   const refreshers: (() => void)[] = [];
   const refreshAll = () => refreshers.forEach((f) => f());
 
+  // ---------- No selecting or copying ----------
+  // Long-pressing text on a phone selects it and pops up a search or copy menu
+  // in the middle of a song. Only fields and links keep their menus.
+  const keepsMenu = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, a, audio');
+  document.addEventListener('contextmenu', (e) => {
+    if (!keepsMenu(e.target)) e.preventDefault();
+  });
+  document.addEventListener('selectstart', (e) => {
+    if (!keepsMenu(e.target)) e.preventDefault();
+  });
+
   // ---------- Toast ----------
   const toastEl = $('#toast');
   let toastTimer = 0;
@@ -40,8 +56,8 @@ export function startApp(jam: JamController): void {
 
   // ---------- Generic controls ----------
   const jamming = () => jam.state === 'listening' || jam.state === 'playing';
-  /** Jamming, or counting in to it. */
-  const live = () => jamming() || jam.state === 'countdown';
+  /** In a jam: counting in, listening, playing or paused. */
+  const live = () => jamming() || jam.state === 'countdown' || jam.state === 'paused' || jam.state === 'resuming';
 
   function seg<T extends string | number>(name: string, opts: Opt<T>[], get: () => T, set: (v: T) => void, chips = false) {
     for (const el of $$(`[data-control="${name}"]`)) {
@@ -71,7 +87,7 @@ export function startApp(jam: JamController): void {
   let lastInfo: JamInfo | null = null;
   const styleOpts: Opt<Settings['style']>[] = [
     { value: 'auto', label: 'Auto', title: 'Pick a style from how you play' },
-    ...STYLE_ORDER.map((id) => ({ value: id, label: STYLES[id].name, title: STYLES[id].blurb })),
+    ...CHIP_ORDER.map((id) => ({ value: id, label: STYLES[id].name, title: STYLES[id].blurb })),
   ];
   seg('style', styleOpts, () => s.style, (v) => {
     s.style = v;
@@ -84,6 +100,22 @@ export function startApp(jam: JamController): void {
       b.innerHTML = det && s.style === 'auto' ? `Auto <small>· ${STYLES[det].name}</small>` : 'Auto';
     }
   });
+  // Style rows scroll sideways: with a mouse wheel too, and the chosen one in view.
+  for (const row of $$('.chips.scroll')) {
+    row.addEventListener(
+      'wheel',
+      (e) => {
+        if (Math.abs(e.deltaY) <= Math.abs(e.deltaX) || row.scrollWidth <= row.clientWidth) return;
+        e.preventDefault();
+        row.scrollLeft += e.deltaY;
+      },
+      { passive: false },
+    );
+  }
+  const showChosenStyle = () => {
+    const chosen = $('#screen-jam').querySelector<HTMLElement>('.chips [aria-pressed="true"]');
+    chosen?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+  };
 
   seg<Settings['instrument']>(
     'instrument',
@@ -221,6 +253,7 @@ export function startApp(jam: JamController): void {
     if (document.body.dataset.screen !== name) window.scrollTo({ top: 0, behavior: 'instant' });
     document.body.dataset.screen = name;
     for (const [k, el] of Object.entries(screens)) el.hidden = k !== name;
+    if (name === 'jam') requestAnimationFrame(showChosenStyle);
   };
 
   const startBtn = $<HTMLButtonElement>('#btn-start');
@@ -232,9 +265,19 @@ export function startApp(jam: JamController): void {
   const listenSub = $('#listen-sub');
   const orbText = $('#orb-text');
   const stopLabel = $('#btn-stop .stop-label');
+  const pauseBtn = $<HTMLButtonElement>('#btn-pause');
+  const pauseLabel = $('#btn-pause .pause-label');
+  const pauseIcon = $('#btn-pause use');
+  const endBtns = $$<HTMLButtonElement>('[data-end]');
+  const overlay = $('#overlay');
+  const overlayTitle = $('#overlay-title');
+  const overlaySub = $('#overlay-sub');
+  const recLabel = $('#rec-label');
   const bpmOut = $<HTMLOutputElement>('#bpm');
   const nowPlaying = $('#now-playing');
   const recTime = $('#rec-time');
+  const stopLine = $('#stopline');
+  const stopBar = stopLine.querySelector('i')!;
   const orb = new Orb($<HTMLCanvasElement>('#orb'));
   const groove = new GrooveView($<HTMLCanvasElement>('#groove'));
   const dots = new BeatDots($('#beats'));
@@ -247,6 +290,13 @@ export function startApp(jam: JamController): void {
   /** Just counted in: "Go!" stays up until the first strum. */
   let counted = false;
   let goTimer = 0;
+  /** The hint to go back to when the red line goes away. */
+  let baseHint = '';
+  /** Coming back from a pause: the groove view carries on where it was. */
+  let resumed = false;
+  const setHint = (text: string) => {
+    if (hint.textContent !== text) hint.textContent = text;
+  };
   const bigTitle = (text: string) => {
     listenTitle.textContent = text;
     orbText.classList.add('count');
@@ -262,10 +312,39 @@ export function startApp(jam: JamController): void {
     listenTitle.textContent = text;
     listenSub.textContent = sub;
   };
+  const showOverlay = (title: string, sub: string, count = false) => {
+    overlay.hidden = false;
+    overlay.classList.toggle('count', count);
+    overlayTitle.textContent = title;
+    overlaySub.textContent = sub;
+    if (count) {
+      overlayTitle.classList.remove('pop');
+      void overlayTitle.offsetWidth;
+      overlayTitle.classList.add('pop');
+    }
+  };
+
+  /** The dock: what Pause and End can do right now. */
+  const refreshDock = () => {
+    const st = jam.state;
+    const paused = st === 'paused';
+    pauseLabel.textContent = paused ? 'Resume' : 'Pause';
+    pauseIcon.setAttribute('href', paused ? '#i-play' : '#i-pause');
+    pauseBtn.classList.toggle('resume', paused);
+    pauseBtn.disabled = !(jamming() || paused || st === 'resuming') || jam.ringingOut;
+    const canEnd = st === 'playing' && !jam.ringingOut;
+    const active = jam.finaleBars;
+    for (const b of endBtns) {
+      b.disabled = !canEnd;
+      b.setAttribute('aria-pressed', String(active === Number(b.dataset.end)));
+    }
+  };
+  refreshers.push(refreshDock);
 
   jam.onState = (st: JamState) => {
     document.body.dataset.state = st;
     startBtn.removeAttribute('aria-busy');
+    if (st !== 'paused' && st !== 'resuming') overlay.hidden = true;
     switch (st) {
       case 'idle':
         show('home');
@@ -281,7 +360,7 @@ export function startApp(jam: JamController): void {
         badge.textContent = 'Get ready';
         bigTitle('3');
         listenSub.textContent = 'Get ready to play';
-        hint.textContent = 'Start playing on the high beep.';
+        setHint((baseHint = 'Start on the high beep: strum, sing, hum or play.'));
         orb.progress = 0;
         loop();
         break;
@@ -292,11 +371,12 @@ export function startApp(jam: JamController): void {
         badge.textContent = 'Listening';
         if (counted) {
           bigTitle('Go!');
-          listenSub.textContent = 'Play a steady rhythm';
-          goTimer = window.setTimeout(() => smallTitle('Listening…', 'Play a steady rhythm'), 2500);
-        } else smallTitle('Listening…', 'Play a steady rhythm');
+          listenSub.textContent = 'Play, sing or hum in time';
+          goTimer = window.setTimeout(() => smallTitle('Listening…', 'Play, sing or hum in time'), 2500);
+        } else smallTitle('Listening…', 'Play, sing or hum in time');
         counted = false;
-        hint.textContent = '';
+        resumed = false;
+        setHint((baseHint = ''));
         heardOnset = false;
         lastEstimate = 0;
         maxLevel = 0;
@@ -308,10 +388,24 @@ export function startApp(jam: JamController): void {
         listenView.hidden = true;
         playView.hidden = false;
         badge.textContent = 'Playing';
-        groove.reset();
-        dots.clear();
-        enteredBar = false;
-        hint.textContent = 'Locked on. The drums come in on your next “1”.';
+        if (!enteredBar || !resumed) {
+          groove.reset();
+          dots.clear();
+          enteredBar = false;
+          setHint((baseHint = 'Locked on. The drums come in on your next “1”.'));
+        }
+        resumed = false;
+        loop();
+        break;
+      case 'paused':
+        badge.textContent = 'Paused';
+        showOverlay('Paused', 'Drums and recording are paused. Resume counts one bar, then the drums come back in on “1”.');
+        loop();
+        break;
+      case 'resuming':
+        badge.textContent = 'Get ready';
+        resumed = true;
+        showOverlay('…', 'Back in on “1”', true);
         loop();
         break;
       case 'saving':
@@ -324,10 +418,10 @@ export function startApp(jam: JamController): void {
     }
     if (st !== 'starting') startBtn.querySelector('.start-label')!.textContent = 'Start jamming';
     stopLabel.textContent = st === 'countdown' ? 'Cancel' : 'Stop & listen back';
+    recLabel.textContent = st === 'paused' || st === 'resuming' ? 'PAUSED' : 'REC';
     if (st !== 'listening') clearTimeout(goTimer);
     refreshAll();
   };
-
   jam.onLevel = (rms) => {
     orb.setLevel(rms);
     maxLevel = Math.max(maxLevel, rms);
@@ -341,6 +435,11 @@ export function startApp(jam: JamController): void {
     }
   };
   jam.onCount = (n) => {
+    if (jam.state === 'resuming') {
+      if (n > 0) showOverlay(String(n), 'Back in on “1”', true);
+      else showOverlay('Go!', 'Play on the high beep', true);
+      return;
+    }
     if (n > 0) bigTitle(String(n));
     else counted = true;
   };
@@ -357,6 +456,10 @@ export function startApp(jam: JamController): void {
     if (changedBeats) dots.setBeats(info.beatsPerBar);
     refreshAll();
   };
+  jam.onFinale = (bars) => {
+    refreshDock();
+    if (bars) toast(`Big finish in ${bars} bar${bars > 1 ? 's' : ''}. Tap it again to carry on.`, false, 2600);
+  };
   jam.onMessage = (text) => toast(text, false, 4200);
   jam.onError = (err) => showError(err);
 
@@ -367,8 +470,17 @@ export function startApp(jam: JamController): void {
   }
 
   // ---------- Buttons ----------
+  const togglePause = () => {
+    if (jam.state === 'paused') void jam.resume();
+    else jam.pause();
+  };
   startBtn.addEventListener('click', () => void jam.start());
   $('#btn-stop').addEventListener('click', () => void jam.stop());
+  pauseBtn.addEventListener('click', togglePause);
+  overlay.addEventListener('click', () => {
+    if (jam.state === 'paused') void jam.resume();
+  });
+  for (const b of endBtns) b.addEventListener('click', () => jam.endIn(Number(b.dataset.end)));
   $('#btn-relisten').addEventListener('click', () => {
     jam.relisten();
     toast('Listening again: play and the drums will rejoin.');
@@ -383,21 +495,71 @@ export function startApp(jam: JamController): void {
   };
   $('#btn-tap').addEventListener('click', onTap);
   $('#btn-tap-listen').addEventListener('click', onTap);
-  for (const b of $$<HTMLButtonElement>('[data-tempo]')) {
-    b.addEventListener('click', () => {
-      const v = b.dataset.tempo!;
-      if (v === 'half') jam.scaleTempo(0.5);
-      else if (v === 'double') jam.scaleTempo(2);
-      else jam.nudgeTempo(Number(v));
+  // The orb while listening, and the groove while playing, are tap pads too.
+  for (const pad of [$('#orb-pad'), $('#groove-pad')]) {
+    pad.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 && jamming()) onTap();
     });
   }
+
+  for (const b of $$<HTMLButtonElement>('[data-tempo]')) {
+    const v = b.dataset.tempo!;
+    if (v === 'half' || v === 'double') {
+      b.addEventListener('click', () => jam.scaleTempo(v === 'half' ? 0.5 : 2));
+      continue;
+    }
+    holdToRepeat(b, Number(v) > 0 ? 1 : -1);
+  }
+
+  /**
+   * − and +: a press is one BPM. Held, it keeps going one at a time, then
+   * jumps to the next multiple of ten.
+   */
+  function holdToRepeat(b: HTMLButtonElement, dir: 1 | -1) {
+    let timer = 0;
+    let n = 0;
+    const step = () => {
+      n++;
+      const bpm = jam.bpm;
+      if (n <= 8 || bpm === null) jam.nudgeTempo(dir);
+      else jam.setTempo(dir > 0 ? Math.floor(bpm / 10 + 1e-6) * 10 + 10 : Math.ceil(bpm / 10 - 1e-6) * 10 - 10);
+      timer = window.setTimeout(step, n < 8 ? 90 : 260);
+    };
+    const end = () => {
+      clearTimeout(timer);
+      timer = 0;
+      b.classList.remove('held');
+    };
+    b.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      b.setPointerCapture(e.pointerId);
+      b.classList.add('held');
+      n = 0;
+      jam.nudgeTempo(dir);
+      clearTimeout(timer);
+      timer = window.setTimeout(step, 420);
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture'] as const) b.addEventListener(ev, end);
+    // The keyboard (Enter or Space on the button) clicks without a pointer.
+    b.addEventListener('click', (e) => {
+      if (e.detail === 0) jam.nudgeTempo(dir);
+    });
+  }
+
   document.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || dialog.open) return;
-    if (e.code === 'Space' && (jam.state === 'idle' || jam.state === 'review')) {
-      e.preventDefault();
-      void jam.start();
+    if (e.target instanceof HTMLInputElement || dialog.open || e.repeat) return;
+    const onButton = e.target instanceof HTMLButtonElement;
+    if (e.code === 'Space' && !onButton) {
+      if (jam.state === 'idle' || jam.state === 'review') {
+        e.preventDefault();
+        void jam.start();
+      } else if (jamming() || jam.state === 'paused' || jam.state === 'resuming') {
+        e.preventDefault();
+        togglePause();
+      }
     } else if (e.code === 'Escape' && live()) void jam.stop();
     else if (e.key === 't' && jamming()) onTap();
+    else if ((e.key === '1' || e.key === '2' || e.key === '4') && jam.state === 'playing') jam.endIn(Number(e.key));
   });
 
   // ---------- Animation loop ----------
@@ -407,7 +569,7 @@ export function startApp(jam: JamController): void {
     cancelAnimationFrame(raf);
     const frame = () => {
       const st = jam.state;
-      if (st !== 'countdown' && st !== 'listening' && st !== 'playing') return;
+      if (st !== 'countdown' && st !== 'listening' && st !== 'playing' && st !== 'paused' && st !== 'resuming') return;
       raf = requestAnimationFrame(frame);
       if (st === 'countdown') {
         // The ring fills up to the beep.
@@ -418,30 +580,50 @@ export function startApp(jam: JamController): void {
       const sec = Math.floor(jam.jamSeconds);
       const clock = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
       if (clock !== lastClock) recTime.textContent = lastClock = clock;
+      if (st === 'paused' || st === 'resuming') {
+        stopLine.classList.remove('on');
+        return;
+      }
       if (st === 'listening') {
         const t = jam.listenSeconds;
         orb.progress = heardOnset ? Math.min(0.97, t / 6) : 0;
         orb.draw();
         const waited = (performance.now() - listenShownAt) / 1000;
         if (!heardOnset && waited > 6) {
-          hint.textContent = maxLevel < 0.003 ? "Can't hear anything yet. Is the microphone on and close to the guitar?" : 'Strum a steady rhythm, a few chords will do.';
+          setHint(maxLevel < 0.003 ? "Can't hear anything yet. Is the microphone on and close to you?" : 'Keep a steady pace: a few chords or a simple tune will do.');
         } else if (heardOnset && t > MAX_LISTEN_SEC - 1 && lastEstimate === 0) {
-          hint.textContent = 'Having trouble? Tap the beat instead.';
+          setHint('Having trouble? Tap the beat instead.');
         }
+        return;
+      }
+      for (const step of jam.takeHeardSteps()) {
+        groove.step(step);
+        if (step.step % step.stepsPerBeat === 0) {
+          dots.setBeats(step.beatsPerBar);
+          dots.light(step.beat);
+        }
+        if (step.bar >= 0 && !enteredBar) {
+          enteredBar = true;
+          baseHint = s.energy === 'auto' ? 'Dig in for a bigger groove, play softly to calm it down.' : '';
+        }
+        if (step.ending && !jam.ringingOut && jam.finaleBars === null) baseHint = 'Wrapping up…';
+      }
+      groove.draw();
+      // The red line: the drums are about to stop.
+      const line = jam.stopLine();
+      const now = jam.engine.heardTime();
+      if (jam.ringingOut) {
+        stopLine.classList.remove('on');
+        setHint('The end. Saving your jam…');
+      } else if (line && line.to > now - 0.05) {
+        const frac = clamp((line.to - now) / Math.max(0.1, line.to - line.from), 0, 1);
+        stopLine.classList.add('on');
+        stopLine.classList.toggle('end', line.kind === 'end');
+        stopBar.style.transform = `scaleX(${frac.toFixed(4)})`;
+        setHint(line.kind === 'end' ? 'Big finish coming…' : 'Quiet… the drums stop when the red line runs out. Play on to keep going.');
       } else {
-        for (const step of jam.takeHeardSteps()) {
-          groove.step(step);
-          if (step.step % step.stepsPerBeat === 0) {
-            dots.setBeats(step.beatsPerBar);
-            dots.light(step.beat);
-          }
-          if (step.bar >= 0 && !enteredBar) {
-            enteredBar = true;
-            hint.textContent = s.energy === 'auto' ? 'Dig in for a bigger groove, play softly to calm it down.' : '';
-          }
-          if (step.ending) hint.textContent = 'Wrapping up…';
-        }
-        groove.draw();
+        stopLine.classList.remove('on');
+        setHint(baseHint);
       }
     };
     raf = requestAnimationFrame(frame);
@@ -449,7 +631,7 @@ export function startApp(jam: JamController): void {
 
   // ---------- Review ----------
   let urls: string[] = [];
-  const TRACK_NAMES: Record<RecordedTrack['id'], string> = { mix: 'Full mix', guitar: 'Guitar', drums: 'Drums & percussion' };
+  const TRACK_NAMES: Record<RecordedTrack['id'], string> = { mix: 'Full mix', guitar: 'Your playing', drums: 'Drums & percussion' };
   const fmtTime = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
   const fmtSize = (bytes: number) => (bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
   let files: File[] = [];
@@ -480,7 +662,7 @@ export function startApp(jam: JamController): void {
     const dur = Math.max(...rec.tracks.map((t) => t.duration));
     meta.textContent = `${fmtTime(dur)} · ${rec.format.toUpperCase()} · ${rec.mode === 'mix' ? 'one mix' : 'separate tracks'}${rec.full ? ' · hit the length limit' : ''}`;
     for (const t of rec.tracks) {
-      const name = `strummer-drummer-${stamp}${t.id === 'mix' ? '' : `-${t.id}`}.${t.ext}`;
+      const name = `strummer-drummer-${stamp}${t.id === 'mix' ? '' : `-${t.id === 'guitar' ? 'you' : t.id}`}.${t.ext}`;
       const file = new File([t.data as BlobPart], name, { type: t.mime });
       files.push(file);
       const url = URL.createObjectURL(file);
@@ -526,7 +708,7 @@ export function startApp(jam: JamController): void {
   });
 
   window.addEventListener('beforeunload', (e) => {
-    if (jamming() || (jam.state === 'review' && files.length)) {
+    if (live() || (jam.state === 'review' && files.length)) {
       e.preventDefault();
     }
   });

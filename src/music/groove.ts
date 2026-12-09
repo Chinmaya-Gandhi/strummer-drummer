@@ -150,6 +150,38 @@ const FILLS: Record<InstrumentId, Record<3 | 4, FillDef[]>> = {
   },
 };
 
+/**
+ * A whole bar that builds up to a big finish: the snare on 8ths, then on every
+ * step, then down the toms into the last hit. Hand drums do the same between
+ * their high and low strokes. Louder all the way.
+ */
+export function buildUp(inst: InstrumentId, spb: number, bpb: number): ParsedLayer[] {
+  const n = spb * bpb;
+  const kit = inst === 'kit';
+  const [hi, top, lo]: VoiceId[] = kit
+    ? ['snare', 'tomHi', 'tomLo']
+    : inst === 'cajon'
+      ? ['cajonSlap', 'cajonSlap', 'cajonBass']
+      : ['bongoHi', 'bongoHi', 'bongoLo'];
+  const lanes = new Map<VoiceId, (Step | null)[]>();
+  const put = (v: VoiceId, i: number, vel: number) => {
+    if (!lanes.has(v)) lanes.set(v, new Array<Step | null>(n).fill(null));
+    lanes.get(v)![i] = { vel: Math.min(1, vel), prob: 1 };
+  };
+  // The "and" of the beat; on a triplet grid, its last third.
+  const and = spb === 3 ? 2 : spb / 2;
+  for (let i = 0; i < n; i++) {
+    const beat = Math.floor(i / spb);
+    const pos = i % spb;
+    const vel = 0.45 + (0.55 * i) / Math.max(1, n - 1);
+    if (beat === bpb - 1) put(pos < spb / 2 ? top : lo, i, vel);
+    else if (beat === bpb - 2) put(hi, i, vel);
+    else if (pos === 0 || pos === and) put(hi, i, vel);
+    if (pos === 0 && beat < bpb - 1) put(kit ? 'kick' : lo, i, 0.8);
+  }
+  return [...lanes].map(([v, steps]) => ({ v, steps, min: 1, max: 3 }));
+}
+
 /** Percussion that keeps going through fills (a shaker player doesn't stop). */
 const KEEPS_PLAYING: VoiceId[] = ['shaker'];
 /** Within one hand drum, strokes that cover a quieter tap on the same step. */
@@ -170,11 +202,17 @@ export interface DrummerConfig {
 }
 
 interface BarPlan {
-  fill: { def: FillDef; layers: ParsedLayer[]; start: number } | null;
+  fill: { layers: ParsedLayer[]; start: number } | null;
   crash: boolean;
   ending: boolean;
   pickup: boolean;
+  /** A bar of a big finish before its build-up: the groove, one notch up. */
+  lift: boolean;
+  /** A big finish's last hit, on this bar's "1". */
+  finalHit: boolean;
 }
+
+const NO_PLAN: BarPlan = { fill: null, crash: false, ending: false, pickup: false, lift: false, finalHit: false };
 
 const INTENSITY_VEL: Record<Intensity, number> = { 1: 0.82, 2: 1, 3: 1.08 };
 
@@ -188,10 +226,12 @@ export class Drummer {
   private style: StyleDef;
   private main: ParsedLayer[] = [];
   private perc: ParsedLayer[] = [];
-  private plan: BarPlan = { fill: null, crash: false, ending: false, pickup: false };
+  private plan: BarPlan = { ...NO_PLAN };
   private crashNext = true;
   private raiseFill = false;
   private endingRequested = false;
+  /** The bar whose "1" gets a big finish's last hit. */
+  private finale: number | null = null;
   private barsPlayed = 0;
   ended = false;
   private readonly rand: () => number;
@@ -242,9 +282,41 @@ export class Drummer {
     return this.endingRequested;
   }
 
-  /** The current bar is the ending bar. */
+  /** The current bar is the ending bar, or a big finish's last hit. */
   get inEnding(): boolean {
-    return this.plan.ending;
+    return this.plan.ending || this.plan.finalHit;
+  }
+
+  /**
+   * A big finish: the groove lifts until the bar before `hitBar`, that bar
+   * builds up, and one big hit lands on the "1" of `hitBar`. Then the drums stop.
+   */
+  endAt(hitBar: number): void {
+    this.finale = hitBar;
+    this.endingRequested = false;
+    this.crashNext = true;
+  }
+
+  /** Back to the groove, unless the last hit has been played. Says whether it could. */
+  cancelFinale(): boolean {
+    if (this.finale === null || this.plan.finalHit) return false;
+    this.finale = null;
+    this.crashNext = true;
+    return true;
+  }
+
+  /** The bar of a planned big finish's last hit. */
+  get finaleBar(): number | null {
+    return this.finale;
+  }
+
+  /** After a pause: in again on the next "1" with a crash, with nothing planned. */
+  restart(): void {
+    this.ended = false;
+    this.finale = null;
+    this.endingRequested = false;
+    this.crashNext = true;
+    this.plan = { ...NO_PLAN };
   }
 
   private rebuild(): void {
@@ -273,13 +345,26 @@ export class Drummer {
     const pick = (beats: 1 | 2) => {
       const options = fills.filter((f) => f.beats === beats);
       const def = options[Math.floor(this.rand() * options.length)];
-      return { def, layers: def.layers.map((l) => ({ v: l.v, steps: parsePattern(l.p), min: 1, max: 3 })), start: steps - beats * spb };
+      return { layers: def.layers.map((l) => ({ v: l.v, steps: parsePattern(l.p), min: 1, max: 3 })), start: steps - beats * spb };
     };
 
-    const plan: BarPlan = { fill: null, crash: false, ending: false, pickup: bar < 0 };
+    const plan: BarPlan = { ...NO_PLAN, pickup: bar < 0 };
     if (bar < 0) {
       plan.fill = pick(1);
       this.crashNext = true;
+      this.plan = plan;
+      return;
+    }
+    if (this.finale !== null) {
+      const left = this.finale - bar;
+      if (left <= 0) plan.finalHit = true;
+      else {
+        plan.crash = this.crashNext;
+        this.crashNext = false;
+        if (left === 1) plan.fill = { layers: buildUp(this.cfg.instrument, spb, this.beatsPerBar), start: 0 };
+        else plan.lift = true;
+        this.barsPlayed++;
+      }
       this.plan = plan;
       return;
     }
@@ -311,8 +396,21 @@ export class Drummer {
     if (this.ended) return [];
     const plan = this.plan;
     const raw: { voice: VoiceId; vel: number }[] = [];
-    const level = this.cfg.intensity;
+    const level = this.level;
     const hand = this.cfg.instrument !== 'kit';
+
+    if (plan.finalHit) {
+      if (step === 0) {
+        if (hand) {
+          const [lo, hi] = this.cfg.instrument === 'cajon' ? (['cajonBass', 'cajonSlap'] as const) : (['bongoLo', 'bongoHi'] as const);
+          raw.push({ voice: lo, vel: 1 }, { voice: hi, vel: 1 });
+        } else raw.push({ voice: 'kick', vel: 1 }, { voice: 'crash', vel: 1 }, { voice: 'snare', vel: 1 }, { voice: 'tomLo', vel: 0.9 });
+        if (this.cfg.percussion) raw.push({ voice: 'tambourine', vel: 0.8 });
+      }
+      // And then nothing: a full stop.
+      this.ended = true;
+      return this.finish(raw, step, period);
+    }
 
     if (plan.ending) {
       if (step === 0) {
@@ -357,6 +455,11 @@ export class Drummer {
     return this.finish(raw, step, period);
   }
 
+  /** How hard to play: a big finish lifts the groove one notch. */
+  private get level(): Intensity {
+    return this.plan.lift ? (Math.min(3, this.cfg.intensity + 1) as Intensity) : this.cfg.intensity;
+  }
+
   private finish(raw: { voice: VoiceId; vel: number }[], step: number, period: number): Hit[] {
     // One stroke per voice per step (keep the loudest), and a bass/slap covers a tap.
     const byVoice = new Map<VoiceId, number>();
@@ -374,7 +477,7 @@ export class Drummer {
       if (pos === 3) gridOffset += (swing8 * period) / 12;
       if (pos === 1 || pos === 3) gridOffset += (swing16 * period) / 12;
     }
-    const scale = INTENSITY_VEL[this.cfg.intensity];
+    const scale = INTENSITY_VEL[this.level];
     const out: Hit[] = [];
     for (const [voice, vel] of byVoice) {
       let offset = gridOffset;

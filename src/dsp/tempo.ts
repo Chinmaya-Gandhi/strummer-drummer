@@ -17,6 +17,11 @@ export interface TempoInput {
   low: Float32Array;
   onsets: OnsetLite[];
   minBpm?: number;
+  /**
+   * A sung or played tune rather than strumming. Its low band follows the
+   * tune's low notes, not a bass string on the beat, so it is left out.
+   */
+  melodic?: boolean;
   maxBpm?: number;
 }
 
@@ -164,6 +169,7 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
   const A = autocorr(o, maxLag);
   // Bass strings ring out on the beat (downstrokes), rarely on the "and":
   // their periodicity tells the beat apart from the 8th-note strum rate.
+  const bass = input.melodic ? 0 : 1;
   const AL = autocorr(gaussSmooth(ol, 1.5), maxLag);
   const usable = 0.7 * n;
 
@@ -176,7 +182,7 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
     const a1 = interp(A, l);
     const a2 = 2 * l <= Math.min(usable, maxLag) ? interp(A, 2 * l) : 0.6 * a1;
     const ah = l / 2 >= 3 ? interp(A, l / 2) : 0;
-    const al = Math.max(0, interp(AL, l));
+    const al = bass * Math.max(0, interp(AL, l));
     bpms.push(bpm);
     S.push(tempoPrior(bpm) * (a1 + 0.5 * a2 + 0.25 * ah + al));
   }
@@ -189,6 +195,75 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
   for (const s of S) sd += (s - mean) ** 2;
   sd = Math.sqrt(sd / S.length) || 1;
   const salience = (S[bi] - mean) / sd;
+
+  // Beat phase: comb over full + bass onset curves, recent beats weigh more.
+  const g = gaussSmooth(
+    (() => {
+      const a = scaleToRms(o);
+      const b = scaleToRms(ol);
+      const c = new Float32Array(n);
+      for (let i = 0; i < n; i++) c[i] = a[i] + 1.5 * bass * b[i];
+      return c;
+    })(),
+    1.5,
+  );
+  const combPhase = (lag: number) => {
+    let bestPhi = 0;
+    let bestScore = -Infinity;
+    for (let phi = 0; phi < lag; phi += 0.25) {
+      let s = 0;
+      for (let pos = phi; pos < n; pos += lag) s += Math.exp(-(n - 1 - pos) / (4 * lag)) * interp(g, pos);
+      if (s > bestScore) {
+        bestScore = s;
+        bestPhi = phi;
+      }
+    }
+    return bestPhi;
+  };
+
+  // Grid fit: are the onsets rhythmically organised around this beat?
+  const maxS = Math.max(...onsets.map((x) => x.strength));
+  const gridFitAt = (anchor: number, period: number) => {
+    const fr: number[] = [];
+    const ws: number[] = [];
+    for (const on of onsets) {
+      if (on.strength < 0.2 * maxS) continue;
+      fr.push(beatFraction(on.time, anchor, period));
+      ws.push(on.strength);
+    }
+    const tol = Math.max(0.05, 0.03 / period);
+    const fit8 = fitTo(fr, ws, [0, 0.5, 1], tol);
+    const fit3 = fitTo(fr, ws, [0, 1 / 3, 2 / 3, 1], tol);
+    const fitSw = fitTo(fr, ws, [0, 0.6, 0.64, 0.68, 1], tol * 0.7);
+    const fit16 = fitTo(fr, ws, [0, 0.25, 0.5, 0.75, 1], tol * 0.8) - 0.08;
+    return Math.max(fit8, fit3, fitSw, fit16);
+  };
+
+  // A syncopated tune can make a dotted beat (1.5 beats) the strongest
+  // period, but its notes then fall off every 8th, triplet and 16th grid.
+  // Among the strong candidates, prefer one the onsets fit.
+  // Only clearly different tempos compete: a ripple next to the top peak is
+  // the same tempo, and its fit says nothing.
+  const peaks: number[] = [bi];
+  for (let i = 1; i < S.length - 1; i++) {
+    if (!(S[i] >= S[i - 1] && S[i] > S[i + 1] && S[i] >= 0.55 * S[bi])) continue;
+    if (Math.abs(Math.log(bpms[i] / bpms[bi])) > 0.1) peaks.push(i);
+  }
+  if (peaks.length > 1) {
+    peaks.sort((x, y) => S[y] - S[x]);
+    let best = -Infinity;
+    let choice = bi;
+    for (const pi of peaks.slice(0, 5)) {
+      const lagP = (60 * fps) / bpms[pi];
+      const fit = gridFitAt(startTime + combPhase(lagP) / fps, lagP / fps);
+      const score = (S[pi] / S[bi]) * (0.35 + 0.65 * fit);
+      if (score > best) {
+        best = score;
+        choice = pi;
+      }
+    }
+    bi = choice;
+  }
   let bpm = bpms[bi];
   if (bi > 0 && bi < S.length - 1) {
     const den = S[bi - 1] - 2 * S[bi] + S[bi + 1];
@@ -204,28 +279,7 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
   } else lag = l1;
   if (Math.abs(lag / ((60 * fps) / bpm) - 1) > 0.04) lag = (60 * fps) / bpm;
 
-  // Beat phase: comb over full + bass onset curves, recent beats weigh more.
-  const g = gaussSmooth(
-    (() => {
-      const a = scaleToRms(o);
-      const b = scaleToRms(ol);
-      const c = new Float32Array(n);
-      for (let i = 0; i < n; i++) c[i] = a[i] + 1.5 * b[i];
-      return c;
-    })(),
-    1.5,
-  );
-  let bestPhi = 0;
-  let bestScore = -Infinity;
-  for (let phi = 0; phi < lag; phi += 0.25) {
-    let s = 0;
-    for (let pos = phi; pos < n; pos += lag) s += Math.exp(-(n - 1 - pos) / (4 * lag)) * interp(g, pos);
-    if (s > bestScore) {
-      bestScore = s;
-      bestPhi = phi;
-    }
-  }
-
+  const bestPhi = combPhase(lag);
   let period = lag / fps;
   let anchor = startTime + bestPhi / fps;
   const nBeats = Math.floor((n - 1 - bestPhi) / lag) + 1;
@@ -239,7 +293,7 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
     let bw = 0;
     for (const on of onsets) {
       if (Math.abs(on.time - tb) > 0.12 * period) continue;
-      const w = on.strength * (1 + on.low / maxLow);
+      const w = on.strength * (1 + (bass * on.low) / maxLow);
       if (w > bw) {
         bw = w;
         best = on;
@@ -295,7 +349,35 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
       const tm = tb + period / 2;
       if (tm >= startTime && tm <= startTime + (n - 1) / fps) offB += lowAt(tm);
     }
-    if (offB > 2.2 * onB && offB > 0) anchor += period / 2;
+    if (bass && offB > 2.2 * onB && offB > 0) anchor += period / 2;
+  }
+
+  // A tune with as many notes on the "and" as on the beat leaves the comb
+  // unsure which is which. Two habits decide it: notes on the beat are held
+  // longer, and people start singing on a beat.
+  if (input.melodic) {
+    const strong = onsets.filter((x) => x.strength >= 0.2 * maxS).sort((a, b) => a.time - b.time);
+    const held = (a: number) => {
+      let s = 0;
+      for (let i = 0; i < strong.length; i++) {
+        const next = i + 1 < strong.length ? strong[i + 1].time : strong[i].time + period / 2;
+        const len = Math.min(1.5, (next - strong[i].time) / period);
+        const f = beatFraction(strong[i].time, a, period);
+        const d = Math.min(f, 1 - f);
+        const w = d < 0.12 ? 1 - d / 0.12 : 0;
+        s += w * len * (i === 0 ? 3 : 1);
+      }
+      return s;
+    };
+    // Each grid at its best alignment, so a slightly late fit costs neither.
+    const bestNear = (a: number) => {
+      let m = 0;
+      for (let k = -4; k <= 4; k++) m = Math.max(m, held(a + k * 0.02 * period));
+      return m;
+    };
+    const here = bestNear(anchor);
+    const there = bestNear(anchor + period / 2);
+    if (there > 1.15 * here && there > 0) anchor += period / 2;
   }
 
   const beats: number[] = [];
@@ -307,21 +389,7 @@ export function estimateTempo(input: TempoInput): TempoEstimate | null {
   }
   if (beats.length < 2) return null;
 
-  // Grid fit: are the strums rhythmically organised around this beat?
-  const maxS = Math.max(...onsets.map((x) => x.strength));
-  const fr: number[] = [];
-  const ws: number[] = [];
-  for (const on of onsets) {
-    if (on.strength < 0.2 * maxS) continue;
-    fr.push(beatFraction(on.time, anchor, period));
-    ws.push(on.strength);
-  }
-  const tol = Math.max(0.05, 0.03 / period);
-  const fit8 = fitTo(fr, ws, [0, 0.5, 1], tol);
-  const fit3 = fitTo(fr, ws, [0, 1 / 3, 2 / 3, 1], tol);
-  const fitSw = fitTo(fr, ws, [0, 0.6, 0.64, 0.68, 1], tol * 0.7);
-  const fit16 = fitTo(fr, ws, [0, 0.25, 0.5, 0.75, 1], tol * 0.8) - 0.08;
-  const gridFit = Math.max(fit8, fit3, fitSw, fit16);
+  const gridFit = gridFitAt(anchor, period);
 
   const beatCover = pts.length / Math.max(1, beats.length);
   const confidence = Math.max(
@@ -345,6 +413,8 @@ export interface BarInput {
   beats: number[];
   /** When the player started. Most people start a song on "1". */
   firstOnset?: number;
+  /** A sung or played tune: low-band accents are its low notes, not downbeats. */
+  melodic?: boolean;
 }
 
 export interface BarEstimate {
@@ -413,14 +483,16 @@ export function analyzeBars(input: BarInput): BarEstimate {
   const lowN = norm(lowA);
   const fullN = norm(fullA);
   const chN = norm(change);
-  const evidence = beats.map((_, j) => 0.6 * lowN[j] + chN[j] + 0.3 * fullN[j]);
+  const bass = input.melodic ? 0 : 0.6;
+  const evidence = beats.map((_, j) => bass * lowN[j] + chN[j] + 0.3 * fullN[j]);
   // Most people start a song on "1": favour the beat of the very first strum
   // when placing "1" (but not when deciding between 3 and 4 beats per bar).
   const withStart = [...evidence];
   if (input.firstOnset !== undefined && J >= 2) {
     let jf = 0;
     for (let j = 1; j < J; j++) if (Math.abs(beats[j] - input.firstOnset) < Math.abs(beats[jf] - input.firstOnset)) jf = j;
-    if (Math.abs(beats[jf] - input.firstOnset) < 0.3 * period) withStart[jf] += 0.6;
+    // A tune gives few other clues to where "1" is.
+    if (Math.abs(beats[jf] - input.firstOnset) < 0.3 * period) withStart[jf] += input.melodic ? 1 : 0.6;
   }
 
   const score = (M: number, accent: number[]) => {

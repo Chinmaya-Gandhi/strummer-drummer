@@ -18,7 +18,7 @@ export default defineConfig({
       manifest: {
         name: 'Strummer Drummer',
         short_name: 'Strummer Drummer',
-        description: 'Play guitar and a drummer joins in: drum kit, bongos, cajón and percussion, in real time.',
+        description: 'Play, sing or hum and a drummer joins in: drum kit, bongos, cajón and percussion, in real time.',
         theme_color: '#0d0a12',
         background_color: '#0d0a12',
         display: 'standalone',

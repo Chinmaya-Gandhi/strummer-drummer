@@ -82,11 +82,20 @@ export function analyzeFeel(inp: FeelInput): Feel {
   return { subdivision, swing: +swing.toFixed(2), offbeat, percussive, density: +density.toFixed(2) };
 }
 
-/** Picks a groove that suits what was heard. Readable rules on purpose. */
-export function suggestStyle(feel: Feel, bpm: number, beatsPerBar: 3 | 4): StyleId {
+/**
+ * Picks a groove that suits what was heard. Readable rules on purpose.
+ * `melodic`: a sung or played tune rather than strumming.
+ */
+export function suggestStyle(feel: Feel, bpm: number, beatsPerBar: 3 | 4, melodic = false): StyleId {
   if (beatsPerBar === 3) return 'waltz';
   if (feel.subdivision === 'triplet') return bpm < 100 ? 'sixeight' : 'shuffle';
   if (feel.swing >= 0.35) return bpm < 92 ? 'lofi' : 'shuffle';
+  if (melodic) {
+    // No strumming hand to read reggae chops or funk mutes from: go by tempo and rhythm.
+    if (bpm < 80) return 'ballad';
+    if (bpm >= 152) return 'country';
+    return feel.subdivision === 'quarter' && bpm < 96 ? 'ballad' : 'pop';
+  }
   if (feel.offbeat && bpm < 110) return 'reggae';
   if (bpm < 76) return 'ballad';
   if (bpm >= 152) return 'country';

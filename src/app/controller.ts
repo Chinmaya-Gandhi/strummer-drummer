@@ -9,7 +9,15 @@ import type { RecFormat, RecordedTrack, RecTracks } from '../audio/mixdown';
 import { EnergyFollower, PresenceMonitor, TempoFollower, entryAfterGo, fitGrid, median, type GoEntry, type GoReading } from './follow';
 import { saveSettings, type Settings } from '../settings';
 
-export type JamState = 'idle' | 'starting' | 'countdown' | 'listening' | 'playing' | 'saving' | 'review';
+export type JamState = 'idle' | 'starting' | 'countdown' | 'listening' | 'playing' | 'paused' | 'resuming' | 'saving' | 'review';
+
+/** The red line: the drums are about to stop at `to` (speaker time), counting down from `from`. */
+export interface StopLine {
+  from: number;
+  to: number;
+  /** 'end': the End button's big finish. 'auto': the player went quiet. */
+  kind: 'end' | 'auto';
+}
 
 export interface JamInfo {
   bpm: number;
@@ -34,6 +42,10 @@ const MIN_BPM = 40;
 const MAX_BPM = 240;
 /** Seconds of count-in: a tick on "3", "2" and "1", then the beep to play on. */
 const COUNT_IN = 3;
+/** After a big finish's last hit, let it ring this long before stopping. */
+const RING_OUT = 2.2;
+/** The red line shows once the player has been quiet this long (or a beat, if longer). */
+const QUIET_SHOW = 0.6;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
@@ -74,8 +86,21 @@ export class JamController {
   /** How the player came in after it, once known. */
   private entry: GoEntry | null = null;
   private readings: GoReading[] = [];
+  /** A big finish under way: its last hit lands on the "1" of `hitBar`. */
+  private finale: { bars: number; hitBar: number; from: number } | null = null;
+  /** The big finish's last hit is ringing out. */
+  private ringing = false;
+  /** What was going on when paused. */
+  private pausedFrom: 'listening' | 'playing' = 'playing';
+  /** Recording time the pause began, and all paused time so far (seconds). */
+  private pausedAt = 0;
+  private pausedTotal = 0;
+  /** Bumped on every pause and resume, so a stale resume count stops. */
+  private resumeRun = 0;
 
   onState: (s: JamState) => void = () => {};
+  /** The End buttons: which one is under way (null when none). */
+  onFinale: (bars: number | null) => void = () => {};
   onLevel: (rms: number) => void = () => {};
   /** The count-in: 3, 2, 1, then 0 on the beep to play on. */
   onCount: (n: number) => void = () => {};
@@ -96,9 +121,28 @@ export class JamController {
     return this.settings.latencyMs !== null ? this.settings.latencyMs / 1000 : this.engine.estimateLatency();
   }
 
+  /** Seconds recorded so far (paused time left out). */
   get jamSeconds(): number {
     const ctx = this.engine.ctx;
-    return ctx ? Math.max(0, ctx.currentTime - this.jamStart) : 0;
+    if (!ctx) return 0;
+    const pausedNow = this.state === 'paused' || this.state === 'resuming' ? Math.max(0, ctx.currentTime - this.pausedAt) : 0;
+    return Math.max(0, ctx.currentTime - this.jamStart - this.pausedTotal - pausedNow);
+  }
+
+  /** The tempo the drums play (or will play after a pause). */
+  get bpm(): number | null {
+    const c = this.clock;
+    return c ? 60 / (c.pendingPeriod ?? c.period) : null;
+  }
+
+  /** The big finish's last hit is ringing out. */
+  get ringingOut(): boolean {
+    return this.ringing;
+  }
+
+  /** Which End button is under way. */
+  get finaleBars(): number | null {
+    return this.finale?.bars ?? null;
   }
 
   /** Seconds since the player's first strum in this listening round. */
@@ -140,8 +184,8 @@ export class JamController {
     }
     const sched = this.engine.scheduler!;
     sched.onStep = (s) => this.onStep(s);
-    sched.onBar = (bar) => this.onBar(bar);
-    sched.onEnded = () => this.onDrumsEnded();
+    sched.onBar = (bar, t) => this.onBar(bar, t);
+    sched.onEnded = (t) => this.onDrumsEnded(t);
     this.engine.onRecordingFull = () => this.onMessage('Recording limit reached. The jam goes on, but the rest is not recorded.');
     this.engine.onMicLost = () => {
       this.onMessage('The microphone stopped.');
@@ -155,6 +199,7 @@ export class JamController {
     this.unlisten = this.engine.listen((evs) => this.onEvents(evs));
     this.committed = false;
     this.firstOnset = null;
+    this.pausedTotal = 0;
     this.go = null;
     this.entry = null;
     this.readings = [];
@@ -167,24 +212,41 @@ export class JamController {
       this.beginListening();
       return;
     }
-    // Count in: a tick on "3", "2" and "1", then a beep an octave up to play on,
-    // pitched above the guitar's tonal band (see entryAfterGo).
+    const go = this.scheduleCountIn();
+    this.jamStart = this.go! - 0.1;
+    this.engine.startRecording({ ...rec, fromTime: this.jamStart });
+    this.setState('countdown');
+    if (!(await this.countDown(go, () => run === this.run))) return;
+    // The beep is no strum, and no "1": listen from just after it.
+    this.beginListening(this.go! + 0.1);
+  }
+
+  /**
+   * Count in: a tick on "3", "2" and "1", then a beep an octave up to play on,
+   * pitched above the guitar's tonal band (see entryAfterGo). Returns when the
+   * last beep plays (context time).
+   */
+  private scheduleCountIn(): number {
+    const ctx = this.engine.ctx!;
     const go = ctx.currentTime + 0.15 + COUNT_IN;
     for (let n = COUNT_IN; n > 0; n--) this.engine.beep(go - n, 1318.5, 0.2);
     this.engine.beep(go, 2637, 0.22, 0.045);
     this.countEnd = go;
     // Where that beep lands in what the microphone hears. Nothing before it is recorded.
     this.go = go + this.rt;
-    this.jamStart = this.go - 0.1;
-    this.engine.startRecording({ ...rec, fromTime: this.jamStart });
-    this.setState('countdown');
+    this.entry = null;
+    this.readings = [];
+    return go;
+  }
+
+  /** Shows 3, 2, 1 and 0 as the count-in is heard. False if it was called off. */
+  private async countDown(go: number, still: () => boolean): Promise<boolean> {
     for (let n = COUNT_IN; n >= 0; n--) {
       await this.untilHeard(go - n);
-      if (run !== this.run) return;
+      if (!still()) return false;
       this.onCount(n);
     }
-    // The beep is no strum, and no "1": listen from just after it.
-    this.beginListening(this.go + 0.1);
+    return true;
   }
 
   /** Resolves when sound scheduled for context time `t` comes out of the speaker. */
@@ -214,6 +276,8 @@ export class JamController {
   private beginListening(from?: number): void {
     this.drummer = null;
     this.clock = null;
+    this.setFinale(null);
+    this.ringing = false;
     this.firstStrumThisRound = null;
     this.listenStart = this.engine.ctx?.currentTime ?? 0;
     this.taps = [];
@@ -229,7 +293,10 @@ export class JamController {
       this.cancel();
       return;
     }
-    if (this.state !== 'listening' && this.state !== 'playing') return;
+    if (this.state !== 'listening' && this.state !== 'playing' && this.state !== 'paused' && this.state !== 'resuming') return;
+    this.resumeRun++;
+    this.ringing = false;
+    this.setFinale(null);
     this.setState('saving');
     this.engine.scheduler?.stop(0.2);
     this.engine.setMode('idle');
@@ -254,6 +321,160 @@ export class JamController {
     if (this.state === 'review') this.setState('idle');
   }
 
+  /**
+   * Pauses the drums and the recording. While counting back in, goes back to
+   * paused. The tempo, style and settings stay as they are.
+   */
+  pause(): void {
+    const ctx = this.engine.ctx;
+    if (!ctx) return;
+    if (this.state === 'resuming') {
+      this.resumeRun++;
+      this.engine.scheduler?.stop(0.05);
+      // Leave out the count again (the resume asked for was still to come).
+      this.engine.pauseRecording(ctx.currentTime);
+      this.setState('paused');
+      return;
+    }
+    if ((this.state !== 'playing' && this.state !== 'listening') || this.ringing) return;
+    this.resumeRun++;
+    this.pausedFrom = this.state === 'playing' && this.drummer && this.clock ? 'playing' : 'listening';
+    this.engine.scheduler?.stop(0.12);
+    this.setFinale(null);
+    this.engine.setMode('idle');
+    // A moment ahead, so that the recording can fade out into the pause.
+    this.pausedAt = ctx.currentTime + 0.04;
+    this.engine.pauseRecording(this.pausedAt);
+    this.taps = [];
+    this.setState('paused');
+  }
+
+  /**
+   * Carries on after a pause: one bar of clicks at the drums' tempo, and the
+   * drums and the recording come back in together on the "1" after it. Paused
+   * while listening, it counts in 3, 2, 1 as at the start.
+   */
+  async resume(): Promise<void> {
+    const ctx = this.engine.ctx;
+    const sched = this.engine.scheduler;
+    if (this.state !== 'paused' || !ctx || !sched) return;
+    const run = ++this.resumeRun;
+    const still = () => run === this.resumeRun && this.state === 'resuming';
+    const d = this.drummer;
+    const c = this.clock;
+    if (this.pausedFrom === 'listening' || !d || !c) {
+      const go = this.scheduleCountIn();
+      // From the beep on if the recording is under way; the beep itself is left out then.
+      const back = this.committed ? this.go! + 0.05 : this.go! - 0.1;
+      this.engine.resumeRecording(back);
+      this.setState('resuming');
+      if (!(await this.countDown(go, still))) return;
+      this.pausedTotal += Math.max(0, back - this.pausedAt);
+      this.beginListening(this.go! + 0.1);
+      return;
+    }
+    const rt = this.rt;
+    const period = c.pendingPeriod ?? c.period;
+    const bpb = d.beatsPerBar;
+    const first = ctx.currentTime + 0.3;
+    for (let k = 0; k < bpb; k++) this.engine.beep(first + k * period, k === 0 ? 1318.5 : 987.8, k === 0 ? 0.22 : 0.17);
+    // The "1": when the drums play it, and when the player is heard on it.
+    const one = first + bpb * period;
+    d.restart();
+    this.clock = new GrooveClock({ period, stepsPerBeat: d.stepsPerBeat, beatsPerBar: bpb, bar: 0, step: 0, time: one + rt });
+    this.refinePending = false;
+    // Beats from before the pause are on the old grid.
+    this.beats = [];
+    sched.rt = rt;
+    sched.start(d, this.clock);
+    const back = one + rt - 0.05;
+    this.engine.resumeRecording(back);
+    this.setState('resuming');
+    for (let k = 0; k < bpb; k++) {
+      await this.untilHeard(first + k * period);
+      if (!still()) return;
+      this.onCount(bpb - k);
+    }
+    await this.untilHeard(one);
+    if (!still()) return;
+    this.pausedTotal += Math.max(0, back - this.pausedAt);
+    this.follower = new TempoFollower(period);
+    this.presence?.restart();
+    this.engine.setMode('play');
+    this.setState('playing');
+    this.emitInfo();
+  }
+
+  /**
+   * Ends the song in `bars` bars: the groove lifts, the last of them builds
+   * up, one big hit lands on the "1" after, and then the jam stops and plays
+   * back. Asked again for the same length, calls it off.
+   */
+  endIn(bars: number): void {
+    const d = this.drummer;
+    const c = this.clock;
+    if (this.state !== 'playing' || !d || !c || this.ringing) return;
+    if (this.finale) {
+      // Too late once the last hit is on its way.
+      if (!d.cancelFinale()) return;
+      const same = this.finale.bars === bars;
+      this.setFinale(null);
+      if (same) {
+        this.onMessage('Carrying on.');
+        return;
+      }
+    }
+    d.cancelEnding();
+    // Counted from the next bar the drummer has not started yet.
+    const next = Math.max(0, c.step === 0 ? c.bar : c.bar + 1);
+    const hitBar = next + bars;
+    d.endAt(hitBar);
+    this.setFinale({ bars, hitBar, from: this.engine.heardTime() });
+  }
+
+  private setFinale(f: { bars: number; hitBar: number; from: number } | null): void {
+    const was = this.finale?.bars ?? null;
+    this.finale = f;
+    if ((f?.bars ?? null) !== was) this.onFinale(f?.bars ?? null);
+  }
+
+  /** Grid time of bar `bar`'s "1", as the drums are now set to play. */
+  private barLineTime(bar: number): number | null {
+    const c = this.clock;
+    if (!c) return null;
+    const cur = c.time - c.step * c.stepDur;
+    return cur + (bar - c.bar) * c.bpb * (c.pendingPeriod ?? c.period);
+  }
+
+  /** How long the player may be quiet before the drums end the song. */
+  private quietLimit(c: GrooveClock): number {
+    return Math.max(2.5, 1.5 * c.bpb * c.period);
+  }
+
+  /** The red line, while the drums are about to stop (speaker time). */
+  stopLine(): StopLine | null {
+    const c = this.clock;
+    const d = this.drummer;
+    const ctx = this.engine.ctx;
+    if (this.state !== 'playing' || !c || !d || !ctx || this.ringing) return null;
+    const rt = this.rt;
+    if (this.finale) {
+      const hit = this.barLineTime(this.finale.hitBar);
+      return hit === null ? null : { from: this.finale.from, to: hit - rt, kind: 'end' };
+    }
+    if (!this.settings.autoStop || !this.presence) return null;
+    const since = this.presence.since;
+    if (since === null) return null;
+    const show = since + Math.max(QUIET_SHOW, c.period);
+    if (ctx.currentTime < show) return null;
+    // The ending's hit lands on the first bar line once the quiet has lasted long enough.
+    const due = since + this.quietLimit(c);
+    const cur = this.barLineTime(c.bar)!;
+    const barSec = c.bpb * c.period;
+    const hit = cur + Math.max(0, Math.ceil((due - cur - 1e-6) / barSec)) * barSec;
+    return { from: show - rt, to: hit - rt, kind: 'auto' };
+  }
+
   /** Drop the groove and find the beat again. */
   relisten(): void {
     if (this.state !== 'playing') return;
@@ -276,8 +497,10 @@ export class JamController {
             while (this.strums.length && this.strums[0].time < e.onset.time - 8) this.strums.shift();
           }
           if (this.state === 'listening') {
-            this.firstOnset ??= e.onset.time;
-            this.firstStrumThisRound ??= e.onset.time;
+            // Notes of a tune are reported once it is clear it is a tune, so
+            // they can arrive after a later strum.
+            this.firstOnset = Math.min(this.firstOnset ?? Infinity, e.onset.time);
+            this.firstStrumThisRound = Math.min(this.firstStrumThisRound ?? Infinity, e.onset.time);
           } else if (this.state === 'playing') this.followOnset(e.onset.time, e.onset.rel);
           break;
         case 'estimate':
@@ -421,7 +644,7 @@ export class JamController {
     if (best && Math.abs(best.time - t) < best.period) this.follower.add(t, best.time, best.period, rel);
   }
 
-  private onBar(bar: number): void {
+  private onBar(bar: number, gridTime: number): void {
     const d = this.drummer;
     const c = this.clock;
     const ctx = this.engine.ctx;
@@ -446,12 +669,13 @@ export class JamController {
       }
     }
 
-    if (this.settings.autoStop && this.presence) {
-      const quiet = this.presence.quietFor(ctx.currentTime);
-      const barSec = c.bpb * c.period;
-      if (quiet > Math.max(2.5, 1.5 * barSec)) {
+    // The player went quiet: end on the first "1" after the red line runs out.
+    // A big finish from the End buttons goes its own way.
+    if (this.settings.autoStop && this.presence && d.finaleBar === null) {
+      const since = this.presence.since;
+      if (since !== null && gridTime >= since + this.quietLimit(c) - 1e-6) {
         if (!d.endingPending && !d.inEnding) d.requestEnding();
-      } else if (quiet === 0 && d.endingPending) d.cancelEnding();
+      } else if (since === null && d.endingPending) d.cancelEnding();
     }
   }
 
@@ -476,8 +700,18 @@ export class JamController {
     if (Math.abs(60 / c.period - this.lastInfoBpm) >= 0.5) this.emitInfo();
   }
 
-  private onDrumsEnded(): void {
+  private onDrumsEnded(lastTime: number): void {
     if (this.state !== 'playing') return;
+    if (this.finale) {
+      // The big finish: let the last hit ring, then stop and play it back.
+      this.ringing = true;
+      this.setFinale(null);
+      const run = this.run;
+      void this.untilHeard(lastTime + RING_OUT).then(() => {
+        if (this.ringing && this.state === 'playing' && run === this.run) void this.stop();
+      });
+      return;
+    }
     this.onMessage('Song over. Start playing again and the drummer will join in.');
     this.beginListening();
   }
@@ -534,10 +768,17 @@ export class JamController {
   nudgeTempo(deltaBpm: number): void {
     const c = this.clock;
     if (!c) return;
-    const bpm = clamp(Math.round(60 / (c.pendingPeriod ?? c.period) + deltaBpm), MIN_BPM, MAX_BPM);
-    c.setPeriod(60 / bpm);
-    if (c.pendingPeriod !== null) c.setPeriodAtBar(60 / bpm);
-    this.follower = new TempoFollower(60 / bpm);
+    this.setTempo(Math.round(60 / (c.pendingPeriod ?? c.period) + deltaBpm));
+  }
+
+  /** A new tempo, right away. */
+  setTempo(bpm: number): void {
+    const c = this.clock;
+    if (!c) return;
+    const b = clamp(Math.round(bpm), MIN_BPM, MAX_BPM);
+    c.setPeriod(60 / b);
+    if (c.pendingPeriod !== null) c.setPeriodAtBar(60 / b);
+    this.follower = new TempoFollower(60 / b);
     this.emitInfo();
   }
 
@@ -610,6 +851,7 @@ export class JamController {
           guitarTonal: tonal > 1e-5 ? tonal : 0,
           onsetCount: 0,
           barScores: { s3: 0, s4: 0 },
+          melodic: false,
         },
         true,
       );

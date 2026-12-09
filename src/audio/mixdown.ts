@@ -172,6 +172,8 @@ interface Track {
 }
 
 const FADE_IN_SEC = 0.02;
+/** Fade out into a pause and in after it, so the join doesn't click. */
+const GAP_FADE_SEC = 0.012;
 const PENDING_MAX_SEC = 30;
 
 export class RecorderCore {
@@ -186,6 +188,8 @@ export class RecorderCore {
   private written = 0;
   private fadeLeft = 0;
   private readonly tracks: Track[] = [];
+  /** Stretches left out of the recording (pauses), in context frames. */
+  private gaps: { from: number; to: number }[] = [];
   /** True once the length limit was reached. */
   full = false;
 
@@ -218,6 +222,50 @@ export class RecorderCore {
     this.delay = clamp(Math.round(frames), 0, this.mask - 8192);
   }
 
+  /** Leaves out what comes in from context frame `frame` on, until resume(). */
+  pause(frame: number): void {
+    const last = this.gaps[this.gaps.length - 1];
+    if (last && last.to === Infinity) return;
+    this.gaps.push({ from: Math.round(frame), to: Infinity });
+  }
+
+  /** Records again from context frame `frame` on. */
+  resume(frame: number): void {
+    const last = this.gaps[this.gaps.length - 1];
+    if (!last || last.to !== Infinity) return;
+    last.to = Math.max(last.from, Math.round(frame));
+  }
+
+  get paused(): boolean {
+    return this.gaps.length > 0 && this.gaps[this.gaps.length - 1].to === Infinity;
+  }
+
+  /**
+   * Applies the pauses to a block that starts at context frame `frame`: fades
+   * its audio at their edges, and returns the parts of it to keep.
+   */
+  private cut(frame: number, chans: Float32Array[], n: number): [number, number][] {
+    let parts: [number, number][] = [[0, n]];
+    const F = Math.max(1, Math.round(GAP_FADE_SEC * this.o.sampleRate));
+    for (const g of this.gaps) {
+      const a = g.from - frame;
+      const b = g.to - frame;
+      if (b + F <= 0 || a - F >= n) continue;
+      for (let i = Math.max(0, a - F); i < Math.min(n, a); i++) for (const c of chans) c[i] *= (a - i) / F;
+      for (let i = Math.max(0, b); i < Math.min(n, b + F); i++) for (const c of chans) c[i] *= (i - b + 1) / F;
+      parts = parts.flatMap(([s, e]): [number, number][] => {
+        const lo = Math.max(s, a);
+        const hi = Math.min(e, b);
+        if (lo >= hi) return [[s, e]];
+        const out: [number, number][] = [];
+        if (s < lo) out.push([s, lo]);
+        if (hi < e) out.push([hi, e]);
+        return out;
+      });
+    }
+    return parts;
+  }
+
   /**
    * A block of audio: microphone and the drum bus, as they were at context frame `frame`.
    * The drums are delayed here to land where the player heard them.
@@ -237,15 +285,23 @@ export class RecorderCore {
       this.w++;
     }
     const micCopy = mic.slice();
+    // The drums' delay line keeps running through a pause; only what is kept changes.
+    for (const [a, b] of this.cut(frame, [micCopy, aL, aR], n)) {
+      this.take(frame + a, micCopy.subarray(a, b), aL.subarray(a, b), aR.subarray(a, b));
+    }
+  }
+
+  private take(frame: number, mic: Float32Array, dl: Float32Array, dr: Float32Array): void {
+    const n = mic.length;
     if (!this.committed) {
       const skip = Math.max(0, (this.o.fromFrame ?? -Infinity) - frame);
       if (skip >= n) return;
-      this.pending.push({ frame: frame + skip, mic: micCopy.subarray(skip), dl: aL.subarray(skip), dr: aR.subarray(skip) });
+      this.pending.push({ frame: frame + skip, mic: mic.subarray(skip), dl: dl.subarray(skip), dr: dr.subarray(skip) });
       let total = this.pending.reduce((s, p) => s + p.mic.length, 0);
       while (total > PENDING_MAX_SEC * this.o.sampleRate && this.pending.length > 1) total -= this.pending.shift()!.mic.length;
       return;
     }
-    this.process(micCopy, aL, aR);
+    this.process(mic, dl, dr);
   }
 
   /**

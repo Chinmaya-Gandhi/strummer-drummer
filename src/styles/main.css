@@ -42,6 +42,15 @@ body {
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea {
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 button,
@@ -180,6 +189,8 @@ main {
 
 .chips.scroll {
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
   scrollbar-width: none;
   margin: 0 -16px;
   padding: 2px 16px 4px;
@@ -193,6 +204,7 @@ main {
 
 .chip {
   flex: none;
+  scroll-snap-align: start;
   padding: 8px 14px;
   border-radius: 999px;
   border: 1px solid var(--line-2);
@@ -580,35 +592,97 @@ input[type='range']::-moz-range-thumb {
 
 /* ---------- Jam ---------- */
 
+/* The jam fills the screen and never scrolls as a page: the stage takes the
+   room there is, the controls scroll inside their card if they must, and the
+   dock with Pause, Stop and End stays at the bottom. */
+body[data-screen='jam'] {
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body[data-screen='jam'] .app {
+  max-width: 1480px;
+  height: 100dvh;
+  min-height: 0;
+  padding-top: max(6px, env(safe-area-inset-top));
+  padding-bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+body[data-screen='jam'] .topbar {
+  padding: 2px 0 8px;
+}
+
+body[data-screen='jam'] main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+body[data-screen='jam'] .foot {
+  display: none;
+}
+
+#screen-jam {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .jam-grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   /* minmax(0, …): a long chip row scrolls instead of widening the page. */
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 10px;
 }
 
 .jam-grid > * {
   min-width: 0;
-}
-
-@media (min-width: 900px) {
-  .jam-grid {
-    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-    align-items: start;
-  }
+  min-height: 0;
 }
 
 .stage {
-  padding: 16px;
-  min-height: 380px;
+  position: relative;
+  padding: 12px 14px;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.controls {
+  padding: 12px 14px;
+  max-height: 40dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (min-width: 900px), (orientation: landscape) and (max-height: 560px) {
+  .jam-grid {
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+
+  .controls {
+    max-height: none;
+    justify-content: center;
+    gap: 14px;
+  }
 }
 
 .stage-top {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex: none;
 }
 
 .rec {
@@ -631,6 +705,18 @@ input[type='range']::-moz-range-thumb {
   animation: blink 1.6s steps(2, start) infinite;
 }
 
+body[data-state='paused'] .rec,
+body[data-state='resuming'] .rec {
+  color: var(--muted);
+}
+
+body[data-state='paused'] .rec i,
+body[data-state='resuming'] .rec i {
+  animation: none;
+  background: var(--dim);
+  box-shadow: none;
+}
+
 @keyframes blink {
   to {
     visibility: hidden;
@@ -649,28 +735,43 @@ input[type='range']::-moz-range-thumb {
 }
 
 body[data-state='listening'] .badge,
-body[data-state='countdown'] .badge {
+body[data-state='countdown'] .badge,
+body[data-state='resuming'] .badge {
   background: rgba(255, 179, 71, 0.14);
   color: var(--amber);
 }
 
+body[data-state='paused'] .badge {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text);
+}
+
 .listen-view {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  padding: 12px 0 4px;
+  gap: 12px;
+  padding: 6px 0 2px;
 }
 
+/* The orb fills the room it gets; its canvas draws a circle that fits. */
 .orb {
   position: relative;
-  width: min(270px, 72vw);
-  aspect-ratio: 1;
+  flex: 1 1 auto;
+  min-height: 120px;
+  width: 100%;
+  max-width: 320px;
+  max-height: 320px;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 
 .orb canvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -694,7 +795,8 @@ body[data-state='countdown'] .badge {
 }
 
 /* Count-in numbers, and the "Go!" after them. */
-.orb-text.count strong {
+.orb-text.count strong,
+.overlay.count strong {
   font-size: 4.25rem;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
@@ -709,7 +811,8 @@ body[data-state='countdown'] .badge {
   display: none;
 }
 
-.orb-text strong.pop {
+.orb-text strong.pop,
+.overlay strong.pop {
   animation: count-pop 0.45s cubic-bezier(0.2, 0.9, 0.3, 1.2);
 }
 
@@ -733,16 +836,18 @@ body[data-state='countdown'] #btn-tap-listen {
 
 .play-view {
   flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding-top: 8px;
+  padding-top: 4px;
 }
 
 .tempo {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: none;
 }
 
 .tbtn {
@@ -753,7 +858,8 @@ body[data-state='countdown'] #btn-tap-listen {
   background: rgba(255, 255, 255, 0.03);
   font-weight: 700;
   color: var(--muted);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, color 0.15s, transform 0.1s;
+  touch-action: none;
 }
 
 .tbtn:hover {
@@ -761,8 +867,32 @@ body[data-state='countdown'] #btn-tap-listen {
   color: var(--text);
 }
 
+/* − and +: the ones people press, and hold. */
+.tbtn.step {
+  width: 56px;
+  height: 56px;
+  border-radius: 50%;
+  font-size: 1.7rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--text);
+  border-color: var(--line-2);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.tbtn:active,
+.tbtn.held {
+  transform: scale(0.94);
+  background: var(--card-2);
+}
+
+.tbtn.step.held {
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(255, 179, 71, 0.18);
+}
+
 .bpm {
-  min-width: 128px;
+  min-width: 112px;
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -771,7 +901,7 @@ body[data-state='countdown'] #btn-tap-listen {
 }
 
 .bpm output {
-  font-size: 3.6rem;
+  font-size: 3.3rem;
   font-weight: 800;
   letter-spacing: -0.04em;
   font-variant-numeric: tabular-nums;
@@ -789,8 +919,9 @@ body[data-state='countdown'] #btn-tap-listen {
   display: flex;
   gap: 12px;
   align-items: center;
-  height: 34px;
-  margin: 16px 0 8px;
+  height: 30px;
+  margin: 8px 0 4px;
+  flex: none;
 }
 
 .beat {
@@ -818,19 +949,63 @@ body[data-state='countdown'] #btn-tap-listen {
 }
 
 .now {
-  margin: 2px 0 12px;
-  font-size: 0.95rem;
+  margin: 0 0 8px;
+  font-size: 0.92rem;
   color: var(--muted);
   text-align: center;
+  flex: none;
 }
 
 .now b {
   color: var(--text);
 }
 
-.groove {
+/* The red line: shrinks as the drums are about to stop. */
+.stopline {
   width: 100%;
-  height: 132px;
+  height: 6px;
+  border-radius: 6px;
+  background: rgba(255, 79, 109, 0.12);
+  margin-bottom: 8px;
+  flex: none;
+  opacity: 0;
+  transition: opacity 0.25s;
+  overflow: hidden;
+}
+
+.stopline.on {
+  opacity: 1;
+}
+
+.stopline i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff2d55, #ff6b6b);
+  box-shadow: 0 0 12px rgba(255, 45, 85, 0.85);
+  transform-origin: left center;
+}
+
+.stopline.end i {
+  background: linear-gradient(90deg, #ff2d55, var(--amber));
+}
+
+/* The groove grid, which is also a tap pad. */
+.pad {
+  position: relative;
+  width: 100%;
+  flex: 1 1 auto;
+  min-height: 60px;
+  max-height: 170px;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.groove {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
   display: block;
   border-radius: 12px;
   background: rgba(0, 0, 0, 0.22);
@@ -843,7 +1018,8 @@ body[data-state='countdown'] #btn-tap-listen {
   gap: 6px 14px;
   font-size: 0.74rem;
   color: var(--dim);
-  margin-top: 8px;
+  margin-top: 6px;
+  flex: none;
 }
 
 .legend span::before {
@@ -857,15 +1033,72 @@ body[data-state='countdown'] #btn-tap-listen {
 }
 
 .hint {
-  min-height: 1.5em;
-  margin: 12px 0 0;
+  min-height: 1.4em;
+  margin: 8px 0 0;
   text-align: center;
   font-size: 0.9rem;
   color: var(--muted);
+  flex: none;
 }
 
-.controls {
-  padding: 16px;
+/* Paused, and the count back in. The tempo stays in reach above it. */
+.overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  text-align: center;
+  background: rgba(13, 10, 18, 0.72);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border-radius: inherit;
+  cursor: pointer;
+}
+
+.overlay strong {
+  font-size: 2.2rem;
+  letter-spacing: -0.03em;
+}
+
+.overlay span {
+  color: var(--muted);
+  max-width: 34ch;
+}
+
+body[data-state='paused'] .stage .tempo {
+  position: relative;
+  z-index: 3;
+}
+
+.controls .chips.scroll {
+  margin: 0 -14px;
+  padding: 2px 14px 4px;
+  scroll-padding: 14px;
+}
+
+.row.inline {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+.row.inline .row-label {
+  flex: none;
+  width: 58px;
+}
+
+.row.inline + .row,
+.row + .row.inline {
+  margin-top: 0;
+}
+
+.row.inline .seg button {
+  padding: 7px 11px;
 }
 
 .split {
@@ -873,7 +1106,11 @@ body[data-state='countdown'] #btn-tap-listen {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 10px 20px;
+  gap: 6px 20px;
+}
+
+.controls .row + .row {
+  margin-top: 0;
 }
 
 .vol {
@@ -881,7 +1118,7 @@ body[data-state='countdown'] #btn-tap-listen {
   align-items: center;
   gap: 10px;
   flex: 1;
-  min-width: 180px;
+  min-width: 160px;
   font-size: 0.92rem;
   color: var(--muted);
 }
@@ -890,17 +1127,116 @@ body[data-state='countdown'] #btn-tap-listen {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-top: 18px;
+}
+
+.actions .pill {
+  padding: 9px 14px;
+}
+
+/* ---------- Dock: Pause, Stop, End ---------- */
+
+.dock {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dock-main {
+  display: flex;
+  gap: 10px;
+}
+
+.end {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+}
+
+.end-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 0 8px;
+  font-size: 0.85rem;
+  font-weight: 650;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.end button {
+  flex: 1;
+  padding: 9px 6px;
+  border-radius: 10px;
+  font-weight: 700;
+  font-size: 0.92rem;
+  white-space: nowrap;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+  transition: background 0.15s, transform 0.1s, opacity 0.15s;
+}
+
+.end button:hover:not(:disabled) {
+  background: var(--card-2);
+}
+
+.end button:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* The finish under way: tap it again to carry on. */
+.end button[aria-pressed='true'] {
+  background: linear-gradient(135deg, #ff2d55, var(--coral));
+  color: #fff;
+  box-shadow: 0 0 18px rgba(255, 45, 85, 0.45);
+}
+
+.end button:disabled,
+.pause-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.pause-btn {
+  flex: 0 0 auto;
+  min-width: 112px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 16px 18px;
+  border-radius: 16px;
+  border: 1px solid var(--line-2);
+  background: var(--card-2);
+  font-weight: 800;
+  font-size: 1.02rem;
+  transition: transform 0.1s, background 0.15s;
+}
+
+.pause-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+/* Paused: Resume is the thing to press. */
+.pause-btn.resume {
+  flex: 1;
+  background: var(--grad);
+  color: #1b0f14;
+  border-color: transparent;
+  box-shadow: 0 8px 28px rgba(255, 90, 90, 0.3);
 }
 
 .stop-btn {
-  margin: 16px auto 0;
+  flex: 1;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  width: min(100%, 420px);
-  padding: 16px 24px;
+  padding: 16px 20px;
   border-radius: 16px;
   background: #f6f1ea;
   color: #15101b;
@@ -916,6 +1252,74 @@ body[data-state='countdown'] #btn-tap-listen {
 
 .stop-btn:active {
   transform: scale(0.98);
+}
+
+@media (min-width: 720px) {
+  .dock {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .end {
+    flex: 1;
+    max-width: 520px;
+  }
+
+  .dock-main {
+    flex: 1;
+  }
+}
+
+/* Short screens: the stage gives up its legend and some air. */
+@media (max-height: 760px) {
+  .legend {
+    display: none;
+  }
+
+  .bpm output {
+    font-size: 2.8rem;
+  }
+
+  .tbtn.step {
+    width: 50px;
+    height: 50px;
+  }
+
+  .beats {
+    height: 26px;
+    margin: 6px 0 2px;
+  }
+
+  .pause-btn,
+  .stop-btn {
+    padding: 13px 16px;
+  }
+}
+
+@media (max-height: 640px) {
+  .controls {
+    max-height: 32dvh;
+  }
+
+  .now {
+    display: none;
+  }
+
+  .hint {
+    margin-top: 4px;
+    font-size: 0.85rem;
+  }
+}
+
+/* The toast sits above the dock while jamming. */
+body[data-screen='jam'] .toast {
+  bottom: calc(max(10px, env(safe-area-inset-bottom)) + 132px);
+}
+
+@media (min-width: 720px) {
+  body[data-screen='jam'] .toast {
+    bottom: calc(max(10px, env(safe-area-inset-bottom)) + 80px);
+  }
 }
 
 /* ---------- Saving ---------- */

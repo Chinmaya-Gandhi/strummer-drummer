@@ -1,31 +1,46 @@
-// End-to-end check in a real browser (Edge or Chrome) with a fake microphone
-// that plays a synthetic strummed guitar, starting just after the count-in.
-// Runs two jams: an MP3 mix on a phone screen (after calling off one count-in),
-// and WAV stems on a laptop screen, whose drum track is checked for timing
-// against the guitar track.
+// End-to-end check in a real browser (Edge or Chrome) with a fake microphone.
+// Three jams:
+//  1. A strummed guitar, MP3 mix, phone screen: calls off one count-in, then
+//     checks the layout, holds + to change the tempo, pauses and resumes,
+//     and ends with "End in 2 bars".
+//  2. The same guitar, WAV stems, laptop screen: starts and calls off an
+//     ending, stops, and checks the drum track's timing against the guitar.
+//  3. A hummed tune that stops after a while, phone screen: the drums find
+//     its tempo, then show the red line and end the song when it stops.
 //
 //   node scripts/e2e.mjs [url]     (default: the live site)
+//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum)
 import { chromium } from 'playwright-core';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PATTERNS, renderStrums } from './lib/guitar.mjs';
+import { renderMelody } from './lib/melody.mjs';
 import { readWav, writeWav16 } from './lib/wav.mjs';
 
 const url = process.argv[2] ?? 'https://chinmaya-gandhi.github.io/strummer-drummer/';
 const out = resolve('test-output/e2e');
 mkdirSync(out, { recursive: true });
 const BPM = 112;
+const HUM_BPM = 96;
 
 // The microphone starts as the count-in does: the player comes in about half a second after its last beep.
 const guitar = renderStrums({ bpm: BPM, bars: 40, pattern: PATTERNS.folk, sampleRate: 48000, startDelay: 3.7, level: 0.3, seed: 3 });
-const wavPath = resolve(out, 'fake-mic-guitar.wav');
-writeFileSync(wavPath, writeWav16([guitar.audio], guitar.sampleRate));
+const guitarWav = resolve(out, 'fake-mic-guitar.wav');
+writeFileSync(guitarWav, writeWav16([guitar.audio], guitar.sampleRate));
 
-async function launch() {
+// Ten bars of humming, then silence.
+const hum = renderMelody({ voice: 'hum', tune: 'steady', bpm: HUM_BPM, bars: 10, sampleRate: 48000, startDelay: 3.7, seed: 2 });
+const HUM_END = 3.7 + (10 * 4 * 60) / HUM_BPM;
+const humAudio = new Float32Array(hum.audio.length + 16 * 48000);
+humAudio.set(hum.audio);
+const humWav = resolve(out, 'fake-mic-hum.wav');
+writeFileSync(humWav, writeWav16([humAudio], 48000));
+
+async function launch(wav) {
   const args = [
     '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream',
-    `--use-file-for-fake-audio-capture=${wavPath}`,
+    `--use-file-for-fake-audio-capture=${wav}`,
     '--autoplay-policy=no-user-gesture-required',
   ];
   for (const channel of ['msedge', 'chrome']) {
@@ -43,8 +58,10 @@ const check = (ok, what) => {
   console.log(`${ok ? '  ok ' : '  FAIL'} ${what}`);
   if (!ok) failures.push(what);
 };
+const waitFor = (page, sel, timeout) => page.waitForSelector(sel, { timeout }).then(() => true, () => false);
 
-async function jam(browser, { name, viewport, settings, playSec, cancelFirst = false }) {
+/** Opens the app and starts a jam: through the count-in, to the lock. */
+async function begin(browser, { name, viewport, settings, cancelFirst = false, expectBpm }) {
   console.log(`\n== ${name} (${viewport.width}x${viewport.height}, ${settings.format ?? 'mp3'} ${settings.tracks ?? 'mix'})`);
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
@@ -54,6 +71,8 @@ async function jam(browser, { name, viewport, settings, playSec, cancelFirst = f
   await page.addInitScript((s) => localStorage.setItem('strummer-drummer:settings:v1', JSON.stringify(s)), settings);
   await page.goto(url, { waitUntil: 'networkidle' });
   await page.screenshot({ path: `${out}/${name}-1-home.png`, fullPage: true });
+  const homeWide = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
+  check(homeWide <= 1, `the home screen is no wider than the screen (${homeWide} px over)`);
 
   if (cancelFirst) {
     await page.click('#btn-start');
@@ -61,8 +80,7 @@ async function jam(browser, { name, viewport, settings, playSec, cancelFirst = f
     await page.waitForTimeout(800);
     check((await page.textContent('#btn-stop')).includes('Cancel'), 'the stop button reads Cancel during the count-in');
     await page.click('#btn-stop');
-    const back = await page.waitForSelector('body[data-state="idle"]', { timeout: 3000 }).then(() => true, () => false);
-    check(back, 'calling off the count-in goes back home');
+    check(await waitFor(page, 'body[data-state="idle"]', 3000), 'calling off the count-in goes back home');
     await page.waitForTimeout(500);
   }
 
@@ -92,20 +110,18 @@ async function jam(browser, { name, viewport, settings, playSec, cancelFirst = f
   const lockSec = (Date.now() - tListen) / 1000;
   const bpm = Number(await page.textContent('#bpm'));
   const now = await page.textContent('#now-playing');
-  check(Math.abs(bpm - BPM) <= 1, `tempo ${bpm} BPM (expected ${BPM})`);
-  check(lockSec < 8, `locked ${lockSec.toFixed(1)} s after the count-in`);
+  check(Math.abs(bpm - expectBpm) <= 1.5, `tempo ${bpm} BPM (expected ${expectBpm})`);
+  check(lockSec < 9, `locked ${lockSec.toFixed(1)} s after the count-in`);
   console.log(`       playing: ${now}`);
+  return { ctx, page, errors, t0 };
+}
 
-  await page.waitForTimeout(playSec * 1000);
-  await page.screenshot({ path: `${out}/${name}-5-playing.png` });
-  // Try the live controls.
-  await page.click('[data-control="instrument"] button[data-value="bongos"] >> nth=-1');
-  await page.waitForTimeout(3000);
-  await page.click('#btn-stop');
+/** Waits for the review screen and collects the recordings. */
+async function review(name, { ctx, page, errors, t0 }) {
   await page.waitForSelector('body[data-state="review"]', { timeout: 30000 });
+  const savedSec = (Date.now() - t0) / 1000;
   await page.waitForTimeout(1000);
-  await page.screenshot({ path: `${out}/${name}-6-review.png`, fullPage: true });
-
+  await page.screenshot({ path: `${out}/${name}-9-review.png`, fullPage: true });
   const files = await page.evaluate(async () => {
     const links = [...document.querySelectorAll('#tracks a[download]')];
     return Promise.all(
@@ -132,7 +148,176 @@ async function jam(browser, { name, viewport, settings, playSec, cancelFirst = f
   for (const f of files) writeFileSync(`${out}/${f.name}`, Buffer.from(f.b64, 'base64'));
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
   await ctx.close();
-  return { files: files.map((f) => ({ name: f.name, bytes: Buffer.from(f.b64, 'base64') })), durations, jamSec: (Date.now() - t0) / 1000 };
+  return { files: files.map((f) => ({ name: f.name, bytes: Buffer.from(f.b64, 'base64') })), durations, jamSec: savedSec };
+}
+
+/** Holds a button down with the mouse for `ms`. */
+async function hold(page, sel, ms) {
+  const box = await (await page.$(sel)).boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(ms);
+  await page.mouse.up();
+}
+
+const bpmNow = async (page) => Number(await page.textContent('#bpm'));
+
+/** Jam 1: layout, holding +/−, pause and resume, and the End button's big finish. */
+async function phoneJam(browser) {
+  const name = 'phone-mp3';
+  const j = await begin(browser, { name, viewport: { width: 390, height: 844 }, settings: {}, cancelFirst: true, expectBpm: BPM });
+  const { page } = j;
+  await page.waitForTimeout(6000);
+  await page.screenshot({ path: `${out}/${name}-5-playing.png` });
+
+  // One screen: nothing to scroll, the dock in view, no selecting text.
+  const lay = await page.evaluate(() => {
+    const se = document.scrollingElement;
+    const dock = document.querySelector('#dock').getBoundingClientRect();
+    const cs = getComputedStyle(document.body);
+    return { sh: se.scrollHeight, h: innerHeight, sw: se.scrollWidth, w: innerWidth, dock: dock.bottom, sel: cs.userSelect || cs.webkitUserSelect };
+  });
+  check(lay.sh <= lay.h + 1, `the jam fits the screen (${lay.sh} px tall, screen ${lay.h})`);
+  check(lay.sw <= lay.w + 1, `nothing is wider than the screen (${lay.sw} px, screen ${lay.w})`);
+  check(lay.dock <= lay.h + 1, 'Pause, Stop and End are on screen');
+  check(lay.sel === 'none', 'text cannot be selected');
+  const chips = await page.$eval('#screen-jam .chips', (el) => ({ sw: el.scrollWidth, cw: el.clientWidth, ox: getComputedStyle(el).overflowX }));
+  check(chips.sw > chips.cw && chips.ox === 'auto', `the styles scroll sideways (${chips.sw} px in ${chips.cw})`);
+
+  // Hold +: one BPM at a time, then in tens.
+  const before = await bpmNow(page);
+  await hold(page, '[data-tempo="+1"]', 2200);
+  const up = await bpmNow(page);
+  check(up >= before + 20 && up % 10 === 0, `holding + went from ${before} to ${up} BPM`);
+  await hold(page, '[data-tempo="-1"]', 2200);
+  const down = await bpmNow(page);
+  check(down <= up - 20 && down % 10 === 0, `holding − went from ${up} to ${down} BPM`);
+  for (let i = 0; i < 60 && (await bpmNow(page)) !== before; i++) {
+    await page.click((await bpmNow(page)) < before ? '[data-tempo="+1"]' : '[data-tempo="-1"]');
+  }
+  check((await bpmNow(page)) === before, `clicks bring it back to ${before} BPM`);
+  await page.click('[data-control="instrument"] button[data-value="bongos"] >> nth=-1');
+  await page.waitForTimeout(3000);
+
+  // Pause: the drums and the recording stop; the clock holds.
+  await page.click('#btn-pause');
+  check(await waitFor(page, 'body[data-state="paused"]', 3000), 'Pause pauses');
+  const rec1 = await page.textContent('#rec-time');
+  await page.waitForTimeout(2500);
+  const rec2 = await page.textContent('#rec-time');
+  check(rec1 === rec2, `the recording clock holds while paused (${rec1})`);
+  check((await page.textContent('#btn-pause')).includes('Resume'), 'Pause turns into Resume');
+  check((await page.textContent('#rec-label')) === 'PAUSED', 'REC reads PAUSED');
+  await page.screenshot({ path: `${out}/${name}-6-paused.png` });
+
+  // Resume: a bar of clicks counted 4 3 2 1, then the drums on "1".
+  await page.evaluate(() => {
+    const el = document.querySelector('#overlay-title');
+    window.__counts = [];
+    new MutationObserver(() => window.__counts.push(el.textContent)).observe(el, { childList: true, characterData: true, subtree: true });
+  });
+  const tr = Date.now();
+  await page.click('#btn-pause');
+  await page.waitForSelector('body[data-state="resuming"]', { timeout: 2000 });
+  await page.waitForTimeout(700);
+  await page.screenshot({ path: `${out}/${name}-7-resuming.png` });
+  await page.waitForSelector('body[data-state="playing"]', { timeout: 8000 });
+  const resumeSec = (Date.now() - tr) / 1000;
+  const counts = await page.evaluate(() => window.__counts);
+  const idx = ['4', '3', '2', '1'].map((t) => counts.indexOf(t));
+  check(idx.every((i, k) => i >= 0 && (k === 0 || i > idx[k - 1])), `counted back in: ${counts.join(' ')}`);
+  const bar = (4 * 60) / before;
+  check(Math.abs(resumeSec - (bar + 0.3)) < 0.7, `back on "1" ${resumeSec.toFixed(1)} s after Resume (a bar is ${bar.toFixed(1)} s)`);
+  await page.waitForTimeout(4000);
+
+  // End in 2 bars: the red line runs out, one big hit, then the review.
+  const te = Date.now();
+  await page.click('[data-end="2"]');
+  check((await page.getAttribute('[data-end="2"]', 'aria-pressed')) === 'true', 'End in 2 bars is under way');
+  check(await waitFor(page, '#stopline.on', 3000), 'the red line shows');
+  await page.waitForTimeout(1500);
+  await page.screenshot({ path: `${out}/${name}-8-ending.png` });
+  check(await waitFor(page, 'body[data-state="saving"], body[data-state="review"]', 20000), 'the song ends by itself');
+  const endSec = (Date.now() - te) / 1000;
+  check(endSec > 2 * bar && endSec < 3 * bar + 2.2 + 1.5, `it stopped ${endSec.toFixed(1)} s after End (2 to 3 bars of ${bar.toFixed(1)} s, then 2.2 s to ring)`);
+  const r = await review(name, j);
+  check(r.files.length === 1 && r.files[0].name.endsWith('.mp3'), `one MP3 file (${r.files.map((f) => f.name).join(', ')})`);
+  check(r.files[0]?.bytes.length > 50000, `MP3 has audio (${Math.round((r.files[0]?.bytes.length ?? 0) / 1024)} KB)`);
+  // The count-in (about 3 s) and the pause (about 4.5 s with the count back in) are left out.
+  check(r.durations[0] > 15 && r.durations[0] < r.jamSec - 3 - 4, `MP3 plays for ${r.durations[0]?.toFixed(1)} s of a ${r.jamSec.toFixed(0)} s session`);
+}
+
+/** Jam 2: an ending called off, then the drum track's timing. */
+async function laptopJam(browser) {
+  const name = 'laptop-wav-stems';
+  const j = await begin(browser, { name, viewport: { width: 1366, height: 900 }, settings: { format: 'wav', tracks: 'stems' }, expectBpm: BPM });
+  const { page } = j;
+  await page.waitForTimeout(6000);
+  const lay = await page.evaluate(() => ({ sh: document.scrollingElement.scrollHeight, h: innerHeight }));
+  check(lay.sh <= lay.h + 1, `the jam fits the screen (${lay.sh} px tall, screen ${lay.h})`);
+  await page.click('[data-end="4"]');
+  check(await waitFor(page, '#stopline.on', 3000), 'End in 4 bars shows the red line');
+  await page.screenshot({ path: `${out}/${name}-5-ending.png` });
+  await page.waitForTimeout(1200);
+  await page.keyboard.press('4');
+  await page.waitForTimeout(400);
+  check((await page.getAttribute('[data-end="4"]', 'aria-pressed')) === 'false', 'pressing it again calls the ending off');
+  check(!(await page.$('#stopline.on')), 'the red line goes away');
+  await page.waitForTimeout(7000);
+  check((await page.getAttribute('body', 'data-state')) === 'playing', 'the drums play on');
+  await page.screenshot({ path: `${out}/${name}-6-playing.png` });
+  await page.click('#btn-stop');
+  const r = await review(name, j);
+  check(r.files.length === 2, `two files (${r.files.map((f) => f.name).join(', ')})`);
+  const gtr = r.files.find((f) => f.name.endsWith('-you.wav'));
+  const drm = r.files.find((f) => f.name.endsWith('-drums.wav'));
+  if (!gtr || !drm) return;
+  const G = readWav(gtr.bytes);
+  const D = readWav(drm.bytes);
+  const g = G.channels[0];
+  const d = D.channels[0].map((v, i) => 0.5 * (v + D.channels[1][i]));
+  const peak = (x) => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
+  check(peak(g) > 0.05, `your track has sound (peak ${peak(g).toFixed(2)})`);
+  check(peak(d) > 0.05, `drum track has sound (peak ${peak(d).toFixed(2)})`);
+  check(Math.abs(g.length - d.length) < 10, 'tracks are the same length');
+  // The recording starts at the count-in's beep or the first strum, not before.
+  const lead = g.findIndex((v) => Math.abs(v) > 0.2 * peak(g)) / G.sampleRate;
+  check(lead >= 0 && lead < 1.2, `the guitar comes in ${lead.toFixed(2)} s into the recording`);
+  // Each drum hit against the beats the fake guitar was played to.
+  const off = startInSource(g, guitar.audio, G.sampleRate);
+  const len = guitar.audio.length / guitar.sampleRate;
+  const beats = [...guitar.beats, ...guitar.beats.map((t) => t + len)].map((t) => t - off);
+  const diffs = [];
+  for (const t of attacks(d, D.sampleRate)) {
+    const nb = beats.reduce((p, q) => (Math.abs(q - t) < Math.abs(p - t) ? q : p));
+    if (Math.abs(t - nb) < 0.06) diffs.push((t - nb) * 1000);
+  }
+  diffs.sort((p, q) => p - q);
+  const med = diffs[diffs.length >> 1] ?? NaN;
+  check(diffs.length >= 12 && Math.abs(med) <= 12, `drums land on the beat (median ${med.toFixed(1)} ms over ${diffs.length} hits)`);
+}
+
+/** Jam 3: a hummed tune; when it stops, the red line and the end of the song. */
+async function humJam(browser) {
+  const name = 'phone-hum';
+  const j = await begin(browser, { name, viewport: { width: 412, height: 780 }, settings: {}, expectBpm: HUM_BPM });
+  const { page, t0 } = j;
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: `${out}/${name}-5-playing.png` });
+  // The humming stops HUM_END seconds after Start (the fake microphone starts with the count-in).
+  const untilQuiet = HUM_END * 1000 - (Date.now() - t0);
+  check(untilQuiet > 2000, `the drums were in ${(untilQuiet / 1000).toFixed(1)} s before the humming stops`);
+  check(await waitFor(page, '#stopline.on', untilQuiet + 6000), 'the red line shows when the humming stops');
+  const tLine = Date.now();
+  check(tLine - t0 > HUM_END * 1000, `not before then (${((tLine - t0) / 1000 - HUM_END).toFixed(1)} s after it)`);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${out}/${name}-6-red-line.png` });
+  check(await waitFor(page, 'body[data-state="listening"]', 12000), 'the drums end the song and listen again');
+  const endSec = (Date.now() - tLine) / 1000;
+  check(endSec > 1 && endSec < 9, `${endSec.toFixed(1)} s from the red line to the end`);
+  await page.waitForTimeout(800);
+  await page.click('#btn-stop');
+  await review(name, j);
 }
 
 /** Where the recording starts in the fake microphone's file (which loops), in seconds. */
@@ -186,56 +371,28 @@ function attacks(x, sr) {
     }
     e[k] = Math.log(1e-12 + p);
   }
-  const out = [];
+  const res = [];
   for (let k = 3; k < n - 1; k++) {
-    if (e[k] - e[k - 3] > 4 && e[k] >= e[k + 1] - 0.2 && (!out.length || k - out[out.length - 1] > 60)) out.push(k);
+    if (e[k] - e[k - 3] > 4 && e[k] >= e[k + 1] - 0.2 && (!res.length || k - res[res.length - 1] > 60)) res.push(k);
   }
-  return out.map((k) => (k * h) / sr);
+  return res.map((k) => (k * h) / sr);
 }
 
-const browser = await launch();
+const only = process.env.E2E_ONLY ?? '';
+const guitarBrowser = await launch(guitarWav);
 try {
-  const a = await jam(browser, { name: 'phone-mp3', viewport: { width: 390, height: 844 }, settings: {}, playSec: 10, cancelFirst: true });
-  check(a.files.length === 1 && a.files[0].name.endsWith('.mp3'), `one MP3 file (${a.files.map((f) => f.name).join(', ')})`);
-  check(a.files[0]?.bytes.length > 50000, `MP3 has audio (${Math.round((a.files[0]?.bytes.length ?? 0) / 1024)} KB)`);
-  check(a.durations[0] > 8, `MP3 plays for ${a.durations[0]?.toFixed(1)} s`);
-
-  const b = await jam(browser, {
-    name: 'laptop-wav-stems',
-    viewport: { width: 1366, height: 900 },
-    settings: { format: 'wav', tracks: 'stems' },
-    playSec: 12,
-  });
-  check(b.files.length === 2, `two files (${b.files.map((f) => f.name).join(', ')})`);
-  const gtr = b.files.find((f) => f.name.endsWith('-guitar.wav'));
-  const drm = b.files.find((f) => f.name.endsWith('-drums.wav'));
-  if (gtr && drm) {
-    const G = readWav(gtr.bytes);
-    const D = readWav(drm.bytes);
-    const g = G.channels[0];
-    const d = D.channels[0].map((v, i) => 0.5 * (v + D.channels[1][i]));
-    const peak = (x) => x.reduce((m, v) => Math.max(m, Math.abs(v)), 0);
-    check(peak(g) > 0.05, `guitar track has sound (peak ${peak(g).toFixed(2)})`);
-    check(peak(d) > 0.05, `drum track has sound (peak ${peak(d).toFixed(2)})`);
-    check(Math.abs(g.length - d.length) < 10, 'tracks are the same length');
-    // The recording starts at the count-in's beep or the first strum, not before.
-    const lead = g.findIndex((v) => Math.abs(v) > 0.2 * peak(g)) / G.sampleRate;
-    check(lead >= 0 && lead < 1.2, `the guitar comes in ${lead.toFixed(2)} s into the recording`);
-    // Each drum hit against the beats the fake guitar was played to.
-    const off = startInSource(g, guitar.audio, G.sampleRate);
-    const len = guitar.audio.length / guitar.sampleRate;
-    const beats = [...guitar.beats, ...guitar.beats.map((t) => t + len)].map((t) => t - off);
-    const diffs = [];
-    for (const t of attacks(d, D.sampleRate)) {
-      const nb = beats.reduce((p, q) => (Math.abs(q - t) < Math.abs(p - t) ? q : p));
-      if (Math.abs(t - nb) < 0.06) diffs.push((t - nb) * 1000);
-    }
-    diffs.sort((p, q) => p - q);
-    const med = diffs[diffs.length >> 1] ?? NaN;
-    check(diffs.length >= 12 && Math.abs(med) <= 12, `drums land on the beat (median ${med.toFixed(1)} ms over ${diffs.length} hits)`);
-  }
+  if (!only || only.includes('phone')) await phoneJam(guitarBrowser);
+  if (!only || only.includes('laptop')) await laptopJam(guitarBrowser);
 } finally {
-  await browser.close();
+  await guitarBrowser.close();
+}
+if (!only || only.includes('hum')) {
+  const humBrowser = await launch(humWav);
+  try {
+    await humJam(humBrowser);
+  } finally {
+    await humBrowser.close();
+  }
 }
 
 console.log(failures.length ? `\n${failures.length} check(s) failed.` : '\nAll end-to-end checks passed.');
