@@ -123,7 +123,11 @@ export class JamController {
       this.onMessage('The microphone stopped.');
       void this.stop();
     };
-    if (this.engine.samplesMissing) this.onMessage('Some drum sounds did not load, so simple synth sounds stand in.');
+    void this.engine.samplesReady.then(({ failed }) => {
+      if (failed && (this.state === 'listening' || this.state === 'playing')) {
+        this.onMessage('Some drum sounds did not load, so simple synth sounds stand in.');
+      }
+    });
     this.unlisten = this.engine.listen((evs) => this.onEvents(evs));
     this.committed = false;
     this.firstOnset = null;

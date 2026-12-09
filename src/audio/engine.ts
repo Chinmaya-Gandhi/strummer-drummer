@@ -53,7 +53,8 @@ export class AudioEngine {
   private encoderWait: ((r: EncoderReply) => void) | null = null;
   private listeners = new Set<(events: AnalyzerEvent[]) => void>();
   recording = false;
-  samplesMissing = 0;
+  /** Resolves when every drum sample has loaded or failed (playing never waits for it). */
+  samplesReady: Promise<{ ok: number; failed: number }> = Promise.resolve({ ok: 0, failed: 0 });
   onRecordingFull: () => void = () => {};
   /** The microphone was unplugged or taken by another app. */
   onMicLost: () => void = () => {};
@@ -71,7 +72,12 @@ export class AudioEngine {
       this.encoderWait = null;
       w?.(e.data);
     };
-    this.bank.prefetch();
+    // Download the drum samples early, but on a first visit let the offline
+    // cache fetch them first and read them from there, instead of downloading
+    // everything twice. Start fetches whatever is still missing.
+    const sw = navigator.serviceWorker;
+    if (!sw || sw.controller) this.bank.prefetch();
+    else sw.addEventListener('controllerchange', () => this.bank.prefetch(), { once: true });
   }
 
   /** Subscribe to analyzer events; returns an unsubscribe function. */
@@ -153,8 +159,7 @@ export class AudioEngine {
     this.volumeNode = vol;
     this.nodes = [mic, tap, silent, drumBus, vol, limiter];
     this.scheduler = new Scheduler(ctx, this.bank, drumBus, this.timer);
-    const res = await this.bank.decode(ctx);
-    this.samplesMissing = res.failed;
+    this.samplesReady = this.bank.load(ctx);
   }
 
   /** Releases the microphone and the audio context. */

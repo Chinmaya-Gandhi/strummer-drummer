@@ -36,6 +36,8 @@ export default defineConfig({
         globPatterns: ['**/*.{js,css,html,svg,png,wav,webmanifest}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
         navigateFallback: 'index.html',
+        // Take over the first visit as soon as the cache is ready, so the app reads samples from it.
+        clientsClaim: true,
       },
     }),
   ],

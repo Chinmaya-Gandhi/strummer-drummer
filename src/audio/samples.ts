@@ -20,16 +20,16 @@ export class SampleBank {
   private buffers = new Map<string, AudioBuffer>();
   private synth = new Map<VoiceId, AudioBuffer>();
   private rr = new Map<string, number>();
-  private decoded: Promise<{ ok: number; failed: number }> | null = null;
+  private decoding = new Map<string, Promise<boolean>>();
 
   constructor(private readonly base: string) {}
 
-  /** Start downloading every sample (before there is an AudioContext). */
+  /** Start downloading every sample not yet downloaded (no AudioContext needed). */
   prefetch(): void {
     for (const v of VOICE_IDS) {
       for (const layer of SAMPLE_MANIFEST[v].layers) {
         for (const f of layer.files) {
-          if (this.bytes.has(f)) continue;
+          if (this.bytes.has(f) || this.buffers.has(f)) continue;
           this.bytes.set(
             f,
             fetch(this.base + f)
@@ -41,34 +41,40 @@ export class SampleBank {
     }
   }
 
-  /** Decode everything once; AudioBuffers work in any later AudioContext. */
-  decode(ctx: BaseAudioContext): Promise<{ ok: number; failed: number }> {
-    if (this.decoded) return this.decoded;
+  /**
+   * Decodes each sample as soon as it arrives; until then its voice plays a
+   * synthesised stand-in, so nothing waits on a slow connection. AudioBuffers
+   * work in any later AudioContext, so this happens once.
+   */
+  load(ctx: BaseAudioContext): Promise<{ ok: number; failed: number }> {
     this.prefetch();
-    this.decoded = (async () => {
-      let ok = 0;
-      let failed = 0;
-      await Promise.all(
-        [...this.bytes].map(async ([name, p]) => {
-          if (this.buffers.has(name)) {
-            ok++;
-            return;
+    const jobs = [...this.bytes.keys()].map((name) => this.decodeOne(ctx, name));
+    return Promise.all(jobs).then((r) => ({ ok: r.filter(Boolean).length, failed: r.filter((x) => !x).length }));
+  }
+
+  private decodeOne(ctx: BaseAudioContext, name: string): Promise<boolean> {
+    if (this.buffers.has(name)) return Promise.resolve(true);
+    let job = this.decoding.get(name);
+    if (!job) {
+      job = (async () => {
+        try {
+          const data = await this.bytes.get(name);
+          if (!data) {
+            this.bytes.delete(name); // download it again next time
+            return false;
           }
-          const data = await p;
-          try {
-            if (!data) throw new Error('not loaded');
-            this.buffers.set(name, await ctx.decodeAudioData(data.slice(0)));
-            ok++;
-          } catch {
-            failed++;
-            this.bytes.delete(name); // fetch it again next time
-          }
-        }),
-      );
-      if (failed > 0) this.decoded = null; // try again next time
-      return { ok, failed };
-    })();
-    return this.decoded;
+          this.buffers.set(name, await ctx.decodeAudioData(data.slice(0)));
+          this.bytes.delete(name);
+          return true;
+        } catch {
+          return false; // e.g. the context closed mid-way: keep the bytes, decode next time
+        } finally {
+          this.decoding.delete(name);
+        }
+      })();
+      this.decoding.set(name, job);
+    }
+    return job;
   }
 
   private synthBuffer(voice: VoiceId, sampleRate: number): AudioBuffer {
