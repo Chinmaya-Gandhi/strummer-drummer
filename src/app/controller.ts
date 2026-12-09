@@ -58,7 +58,7 @@ export class JamController {
   /** Strums of this listening round, kept until the drums' first "1". */
   private strums: { time: number; rel: number }[] = [];
   private refinePending = false;
-  private presenceLog: { tonal: number; rms: number }[] = [];
+  private presenceLog: { time: number; tonal: number; rms: number }[] = [];
   private unlisten: (() => void) | null = null;
   private wakeLock: WakeLockSentinel | null = null;
   private lastInfoBpm = 0;
@@ -214,7 +214,7 @@ export class JamController {
         case 'presence':
           if (this.state === 'playing') this.presence?.push(e.time, e.tonal, e.rms);
           else if (this.state === 'listening') {
-            this.presenceLog.push({ tonal: e.tonal, rms: e.rms });
+            this.presenceLog.push({ time: e.time, tonal: e.tonal, rms: e.rms });
             if (this.presenceLog.length > 80) this.presenceLog.shift();
           }
           break;
@@ -279,7 +279,11 @@ export class JamController {
     // Taps set the grid on purpose; a found lock is refined just before "1".
     this.refinePending = !tapped;
     this.follower = new TempoFollower(period);
-    this.presence = lock.guitarTonal > 1e-6 ? new PresenceMonitor(lock.guitarTonal, lock.guitarRms) : null;
+    // How the guitar sounded while we listened, measured the way the presence
+    // monitor measures it while we play (so a steady player stays at medium).
+    const level = this.listenLevel();
+    const tonal = level?.tonal ?? lock.guitarTonal;
+    this.presence = tonal > 1e-6 ? new PresenceMonitor(tonal, level?.rms ?? lock.guitarRms) : null;
     this.energy = new EnergyFollower(intensity);
     this.beats = [];
     this.steps = [];
@@ -287,6 +291,15 @@ export class JamController {
     this.engine.setMode('play');
     this.setState('playing');
     this.emitInfo();
+  }
+
+  /** Mean tonal energy and median level of the guitar since its first strum this round. */
+  private listenLevel(): { tonal: number; rms: number } | null {
+    const from = this.firstStrumThisRound;
+    if (from === null) return null;
+    const log = this.presenceLog.filter((x) => x.time >= from);
+    if (log.length < 5) return null;
+    return { tonal: log.reduce((a, x) => a + x.tonal, 0) / log.length, rms: median(log.map((x) => x.rms)) };
   }
 
   private onStep(s: StepInfo): void {
