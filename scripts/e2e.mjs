@@ -496,13 +496,13 @@ async function extras(browser) {
   await page.screenshot({ path: `${out}/${name}-1-home.png`, fullPage: true });
 
   // Three small icons top right, and no footer.
-  const icons = await page.$eval('#btn-support, #btn-help, #btn-settings', (els) =>
+  const icons = await page.$$eval('#btn-support, #btn-help, #btn-settings', (els) =>
     els.map((e) => e.getBoundingClientRect()).map((b) => ({ top: b.top, right: b.right, w: b.width })),
   );
   check(icons.length === 3 && icons.every((b) => b.top < 80 && b.right > 390 - 170 && b.w > 0 && b.w <= 48), `support, help and settings sit top right (at ${icons.map((b) => Math.round(b.right)).join(', ')} px)`);
   check(!(await page.evaluate(() => document.body.innerText.includes('Free & open source'))), 'no footer on the home screen');
   await page.click('#btn-settings');
-  const about = await page.$eval('#settings .about a', (as) => as.map((a) => a.textContent.trim()));
+  const about = await page.$$eval('#settings .about a', (as) => as.map((a) => a.textContent.trim()));
   check(about.includes('Code') && about.includes('Credits'), `Settings links to the code and the credits (${about.join(', ')})`);
   await page.keyboard.press('Escape');
 
@@ -515,7 +515,7 @@ async function extras(browser) {
     return { w: b.width, h: b.height, modules: (svg.querySelector('path')?.getAttribute('d') ?? '').split('M').length - 1 };
   });
   check(qr.modules > 300 && qr.w >= 160 && Math.abs(qr.w - qr.h) < 2, `the QR code is drawn (${Math.round(qr.w)} px, ${qr.modules} modules)`);
-  const codes = await page.$eval('#support code', (cs) => cs.map((c) => c.textContent.trim()));
+  const codes = await page.$$eval('#support code', (cs) => cs.map((c) => c.textContent.trim()));
   check(codes.length === 2 && codes[0].includes('@') && /^\d{10}$/.test(codes[1]), 'the UPI ID and mobile number are there to copy');
   const dl = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('#btn-save-qr')]).then(([d]) => d, () => null);
   const png = dl ? readFileSync(await dl.path()) : null;
@@ -529,7 +529,7 @@ async function extras(browser) {
   check(chip.includes('Rock') && chip.includes('120'), `the saved favourite is there (${chip.trim()})`);
   const t0 = Date.now();
   await page.click('#favs .fav-go');
-  check(await waitFor(page, 'body[data-state="playing"]', 9000), `the favourite starts the drum machine (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+  check(await waitFor(page, 'body[data-screen="jam"][data-state="playing"]', 9000), `the favourite starts the drum machine (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
   await page.waitForTimeout(6000);
   const now = await page.textContent('#now-playing');
   check((await bpmNow(page)) === 120, `it keeps 120 BPM with the guitar at ${BPM}`);

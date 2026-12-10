@@ -462,6 +462,8 @@ export function startApp(jam: JamController): void {
         loop();
         break;
       case 'playing':
+        // The drum machine comes straight here from the home screen.
+        show('jam');
         listenView.hidden = true;
         playView.hidden = false;
         badge.textContent = 'Playing';
