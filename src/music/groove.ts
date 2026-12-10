@@ -230,6 +230,12 @@ export class Drummer {
   private crashNext = true;
   private raiseFill = false;
   private endingRequested = false;
+  /** A chorus: the groove one notch up, with a crash every four bars. */
+  private chorusOn = false;
+  /** A change of section on its way: where to, and in how many bar lines. */
+  private chorusNext: { on: boolean; in: number } | null = null;
+  /** The furthest step asked for in this bar. */
+  private stepNow = -1;
   /** The bar whose "1" gets a big finish's last hit. */
   private finale: number | null = null;
   private barsPlayed = 0;
@@ -310,6 +316,34 @@ export class Drummer {
     return this.finale;
   }
 
+  /** Where the song is heading: a chorus, or the verse. */
+  get chorus(): boolean {
+    return this.chorusNext ? this.chorusNext.on : this.chorusOn;
+  }
+
+  /**
+   * Into a chorus (the groove a notch up, with a crash every four bars) or
+   * back to the verse. Like a band's drummer it fills into the change and
+   * crashes on the next "1". When this bar is too far gone for a fill, the
+   * change waits a bar.
+   */
+  setChorus(on: boolean): void {
+    if (on === this.chorus) return;
+    if (on === this.chorusOn) {
+      // Changed back before it happened.
+      this.chorusNext = null;
+      return;
+    }
+    const p = this.plan;
+    const groove = !p.pickup && !p.ending && !p.finalHit && !p.lift && this.finale === null && !this.ended;
+    if (groove && !p.fill && this.stepNow < this.stepsPerBar - this.stepsPerBeat) {
+      this.plan = { ...p, fill: this.fillOf(1) };
+      this.chorusNext = { on, in: 1 };
+    } else if (groove && p.fill && this.stepNow < p.fill.start) {
+      this.chorusNext = { on, in: 1 };
+    } else this.chorusNext = { on, in: 2 };
+  }
+
   /** After a pause: in again on the next "1" with a crash, with nothing planned. */
   restart(): void {
     this.ended = false;
@@ -317,6 +351,10 @@ export class Drummer {
     this.endingRequested = false;
     this.crashNext = true;
     this.plan = { ...NO_PLAN };
+    if (this.chorusNext) {
+      this.chorusOn = this.chorusNext.on;
+      this.chorusNext = null;
+    }
   }
 
   private rebuild(): void {
@@ -339,14 +377,18 @@ export class Drummer {
       this.rebuild();
       if (gridChanged) this.crashNext = true;
     }
+    this.stepNow = -1;
+    // A chorus or a verse on its way: this bar fills into it, or it starts here with a crash.
+    let leadIn = false;
+    if (this.chorusNext && bar >= 0) {
+      if (--this.chorusNext.in <= 0) {
+        this.chorusOn = this.chorusNext.on;
+        this.chorusNext = null;
+        this.crashNext = true;
+      } else leadIn = true;
+    }
     const spb = this.stepsPerBeat;
-    const steps = this.stepsPerBar;
-    const fills = FILLS[this.cfg.instrument][spb as 3 | 4];
-    const pick = (beats: 1 | 2) => {
-      const options = fills.filter((f) => f.beats === beats);
-      const def = options[Math.floor(this.rand() * options.length)];
-      return { layers: def.layers.map((l) => ({ v: l.v, steps: parsePattern(l.p), min: 1, max: 3 })), start: steps - beats * spb };
-    };
+    const pick = (beats: 1 | 2) => this.fillOf(beats);
 
     const plan: BarPlan = { ...NO_PLAN, pickup: bar < 0 };
     if (bar < 0) {
@@ -374,12 +416,13 @@ export class Drummer {
       this.plan = plan;
       return;
     }
-    plan.crash = this.crashNext;
-    this.crashNext = false;
     const pos = this.barsPlayed % 8;
-    const level = this.cfg.intensity;
-    if (this.raiseFill) {
-      plan.fill = pick(1);
+    // A chorus crashes at the top of every four bars.
+    plan.crash = this.crashNext || (this.chorusOn && pos % 4 === 0);
+    this.crashNext = false;
+    const level = this.lifted(this.cfg.intensity);
+    if (this.raiseFill || leadIn) {
+      plan.fill = pick(leadIn && level === 3 ? 2 : 1);
       this.raiseFill = false;
     } else if (pos === 7) {
       if (level > 1 || this.rand() < 0.6) plan.fill = pick(level === 3 && this.rand() < 0.7 ? 2 : 1);
@@ -393,6 +436,7 @@ export class Drummer {
 
   /** Hits for `step` (0-based within the bar) of bar `bar`. */
   hits(bar: number, step: number, period: number): Hit[] {
+    this.stepNow = Math.max(this.stepNow, step);
     if (this.ended) return [];
     const plan = this.plan;
     const raw: { voice: VoiceId; vel: number }[] = [];
@@ -457,7 +501,20 @@ export class Drummer {
 
   /** How hard to play: a big finish lifts the groove one notch. */
   private get level(): Intensity {
-    return this.plan.lift ? (Math.min(3, this.cfg.intensity + 1) as Intensity) : this.cfg.intensity;
+    return this.plan.lift ? (Math.min(3, this.cfg.intensity + 1) as Intensity) : this.lifted(this.cfg.intensity);
+  }
+
+  /** In a chorus the groove sits one notch up. */
+  private lifted(i: Intensity): Intensity {
+    return this.chorusOn ? (Math.min(3, i + 1) as Intensity) : i;
+  }
+
+  /** A fill over the last `beats` beats of the bar, for this instrument and grid. */
+  private fillOf(beats: 1 | 2): { layers: ParsedLayer[]; start: number } {
+    const spb = this.stepsPerBeat;
+    const options = FILLS[this.cfg.instrument][spb as 3 | 4].filter((f) => f.beats === beats);
+    const def = options[Math.floor(this.rand() * options.length)];
+    return { layers: def.layers.map((l) => ({ v: l.v, steps: parsePattern(l.p), min: 1, max: 3 })), start: this.stepsPerBar - beats * spb };
   }
 
   private finish(raw: { voice: VoiceId; vel: number }[], step: number, period: number): Hit[] {

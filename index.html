@@ -79,6 +79,20 @@
       <symbol id="i-energy" viewBox="0 0 24 24">
         <path d="M5.5 19v-3.5M12 19v-8M18.5 19V5" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
       </symbol>
+      <symbol id="i-beer" viewBox="0 0 24 24">
+        <path d="M6 9h10v10.5a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+        <path d="M16 11h1.6a2.4 2.4 0 0 1 0 4.8H16" fill="none" stroke="currentColor" stroke-width="1.8" />
+        <path d="M5.6 9.2a2.4 2.4 0 0 1 2-4.1 3 3 0 0 1 5.4-.9 2.5 2.5 0 0 1 3.6 3.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+        <path d="M9.4 12.5v5.5M12.6 12.5v5.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+      </symbol>
+      <symbol id="i-star" viewBox="0 0 24 24">
+        <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z" style="fill: var(--star-fill, none)" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
+      </symbol>
+      <symbol id="i-cut" viewBox="0 0 24 24">
+        <circle cx="6.5" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+        <circle cx="6.5" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="1.8" />
+        <path d="M8.7 8.4 20 17M8.7 15.6 20 7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+      </symbol>
       <symbol id="i-close" viewBox="0 0 24 24">
         <path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round" />
       </symbol>
@@ -95,6 +109,9 @@
           <span class="badge" id="state-badge">Listening</span>
         </div>
         <div class="top-actions">
+          <button id="btn-support" class="icon-btn" type="button" aria-label="Buy me a beer" title="Buy me a beer">
+            <svg aria-hidden="true"><use href="#i-beer" /></svg>
+          </button>
           <button id="btn-help" class="icon-btn" type="button" aria-label="How to jam" title="How to jam">
             <svg aria-hidden="true"><use href="#i-help" /></svg>
           </button>
@@ -120,6 +137,12 @@
                 <span class="start-label">Start jamming</span>
               </button>
               <p class="start-note">Free. No sign-up. Your audio never leaves this device.</p>
+              <div class="quick-start">
+                <button id="btn-machine" class="pill machine-btn" type="button" title="Drums straight away at a set tempo, without listening first. Good for practice.">
+                  <svg aria-hidden="true"><use href="#i-drum" /></svg>Drum machine · <span id="machine-bpm">100</span> BPM
+                </button>
+                <div class="favs" id="favs" role="group" aria-label="Favourite grooves" hidden></div>
+              </div>
             </div>
           </div>
 
@@ -178,6 +201,10 @@
                 </div>
                 <div class="beats" id="beats" aria-hidden="true"></div>
                 <p class="now" id="now-playing" aria-live="polite"></p>
+                <div class="mic-meter" id="mic-meter" title="What the microphone hears. Left of the white mark counts as quiet, and then the red line starts.">
+                  <svg aria-hidden="true"><use href="#i-mic" /></svg>
+                  <div class="mic-track" aria-hidden="true"><i id="mic-fill"></i><b id="mic-quiet" hidden></b></div>
+                </div>
                 <div class="stopline" id="stopline" aria-hidden="true"><i></i></div>
                 <div class="pad" id="groove-pad" title="Tap here on the beat to re-time the drums">
                   <canvas id="groove" class="groove" aria-hidden="true"></canvas>
@@ -204,6 +231,7 @@
               <div class="row inline">
                 <span class="row-label" id="lbl-energy"><svg aria-hidden="true"><use href="#i-energy" /></svg><span class="lbl-text">Energy</span></span>
                 <div class="seg" data-control="energy" role="group" aria-labelledby="lbl-energy"></div>
+                <button id="btn-chorus" class="chorus-btn" type="button" aria-pressed="false" title="Lift the groove for a chorus: a fill leads in and a crash marks the “1”. Tap again for the verse. (C)">Chorus</button>
               </div>
               <div class="row split extras">
                 <label class="switch"><input type="checkbox" data-toggle="percussion" /><span></span>Extra percussion</label>
@@ -253,6 +281,28 @@
         <section id="screen-review" class="screen" hidden aria-labelledby="review-title">
           <h2 id="review-title">Your jam</h2>
           <p class="meta" id="review-meta"></p>
+          <div class="groove-save" id="groove-save" hidden>
+            <span id="groove-name"></span>
+            <button id="btn-fav" class="pill" type="button"><svg aria-hidden="true"><use href="#i-star" /></svg><span>Save as favourite</span></button>
+          </div>
+          <div class="card trim" id="trim" hidden>
+            <div class="trim-head">
+              <b><svg aria-hidden="true"><use href="#i-cut" /></svg>Trim</b>
+              <output id="trim-range"></output>
+              <button id="btn-trim-reset" class="link-btn" type="button" hidden>Undo</button>
+            </div>
+            <div class="trim-wave">
+              <canvas id="trim-canvas" aria-hidden="true"></canvas>
+              <span class="trim-shade" id="trim-shade-l"></span>
+              <span class="trim-shade" id="trim-shade-r"></span>
+              <input type="range" id="trim-start" min="0" max="1000" step="1" value="0" aria-label="Keep from" />
+              <input type="range" id="trim-end" min="0" max="1000" step="1" value="1000" aria-label="Keep until" />
+            </div>
+            <div class="trim-foot">
+              <button id="btn-trim-play" class="pill" type="button"><svg aria-hidden="true"><use href="#i-play" /></svg>Play what you keep</button>
+              <p class="small">Drag the ends to cut a false start or the silence after. Download and Share give you just this part.</p>
+            </div>
+          </div>
           <div class="tracks" id="tracks"></div>
           <div class="review-actions">
             <button id="btn-download" class="primary" type="button"><svg aria-hidden="true"><use href="#i-download" /></svg><span>Download</span></button>
@@ -262,12 +312,6 @@
           <p class="tip">Your recording only lives in this tab. Download it before you close the page.</p>
         </section>
       </main>
-
-      <footer class="foot">
-        <span>Free &amp; open source</span>
-        <a href="https://github.com/Chinmaya-Gandhi/strummer-drummer" rel="noopener" target="_blank">Code</a>
-        <a href="https://github.com/Chinmaya-Gandhi/strummer-drummer/blob/main/CREDITS.md" rel="noopener" target="_blank">Credits</a>
-      </footer>
     </div>
 
     <!-- Settings -->
@@ -318,8 +362,10 @@
         </fieldset>
 
         <p class="small about">
-          Strummer Drummer is free and open source. Drum sounds: Versilian Community Sample Library (CC0). MP3 encoding:
-          lamejs (LGPL).
+          <b>Free &amp; open source</b> ·
+          <a href="https://github.com/Chinmaya-Gandhi/strummer-drummer" rel="noopener" target="_blank">Code</a> ·
+          <a href="https://github.com/Chinmaya-Gandhi/strummer-drummer/blob/main/CREDITS.md" rel="noopener" target="_blank">Credits</a><br />
+          Drum sounds: Versilian Community Sample Library (CC0). MP3 encoding: lamejs (LGPL).
         </p>
         <button class="primary block" value="close">Done</button>
       </form>
@@ -344,19 +390,49 @@
           <dt>Move “1”</dt>
           <dd>If the big hit at the start of each bar is on the wrong beat, press until it lands on your “1”.</dd>
           <dt>Listen again</dt>
-          <dd>Drops the drums and finds your tempo afresh, for a new song or a big change of tempo.</dd>
+          <dd>Drops the drums and finds your tempo afresh, for a new song. If you change tempo a lot, the drums notice within a few bars and listen again by themselves.</dd>
+          <dt>Chorus</dt>
+          <dd>Lifts the groove a notch for a chorus: the drums fill into it, crash on the “1”, then crash every four bars. Tap again to go back to the verse.</dd>
           <dt>Pause</dt>
           <dd>Pauses the drums and the recording. Resume counts one bar of clicks, and both come back in on “1”.</dd>
           <dt>End in 1 · 2 · 4 bars</dt>
           <dd>The drums lift, build up and finish on one big hit, then you can listen back. Tap it again to carry on instead.</dd>
           <dt>The red line</dt>
           <dd>The drums are about to stop: you went quiet, or you pressed End. Play on before it runs out and they keep going.</dd>
+          <dt>The mic bar</dt>
+          <dd>Shows what the microphone hears while the drums play. Left of the white mark counts as quiet, and then the red line starts. If it stays right of the mark after you stop, the drums from your speaker or noise in the room keep it there: use headphones, turn the drums down, or press End.</dd>
           <dt>Following you</dt>
           <dd>While you play, the drums drift with you when you speed up or slow down a little (Settings → Follow my tempo). For a bigger change, use − and +, Tap tempo or Listen again.</dd>
+          <dt>Drum machine</dt>
+          <dd>On the start screen: the drums start straight away at a set tempo, without listening first, and keep it (change it with − and +). They don't stop by themselves. Listen again turns it into a jam that follows you.</dd>
+          <dt>Favourites</dt>
+          <dd>After a jam, Save as favourite keeps its style, drums and tempo. Tap it on the start screen to start the drum machine with that groove; × removes it.</dd>
+          <dt>Trim</dt>
+          <dd>When you listen back, drag the ends of the waveform to cut a false start or the silence at the end. Download and Share then give you just that part.</dd>
           <dt>Keys</dt>
-          <dd>Space pauses and resumes, Esc stops, T taps, 1, 2 and 4 end the song.</dd>
+          <dd>Space pauses and resumes, Esc stops, T taps, C switches chorus, 1, 2 and 4 end the song.</dd>
         </dl>
         <button class="primary block" value="close">Got it</button>
+      </form>
+    </dialog>
+
+    <!-- Support -->
+    <dialog id="support" aria-labelledby="support-title">
+      <form method="dialog" class="sheet support">
+        <div class="sheet-head">
+          <h2 id="support-title">Buy me a beer</h2>
+          <button class="icon-btn" value="close" aria-label="Close"><svg aria-hidden="true"><use href="#i-close" /></svg></button>
+        </div>
+        <p class="support-lede">Strummer Drummer is free, with no ads and no sign-up. If it kept your jam going, a beer keeps it going. Cheers!</p>
+        <div class="qr-box" data-upi="upi://pay?pa=chinmaya90@oksbi&amp;pn=Chinmaya%20Gandhi&amp;cu=INR">
+          <svg id="upi-qr" role="img" aria-label="UPI payment QR code"></svg>
+        </div>
+        <p class="small center">Scan with any UPI app</p>
+        <button id="btn-save-qr" class="pill block-center" type="button"><svg aria-hidden="true"><use href="#i-download" /></svg>Save QR image</button>
+        <p class="small">Paying from this phone? Save the QR, then in your UPI app tap Scan and pick it from your gallery. Or copy the UPI ID and pay it from the app.</p>
+        <div class="copy-row"><span class="copy-label">UPI ID</span><code class="selectable">chinmaya90@oksbi</code><button type="button" class="pill" data-copy="chinmaya90@oksbi">Copy</button></div>
+        <div class="copy-row"><span class="copy-label">Mobile</span><code class="selectable">8082757037</code><button type="button" class="pill" data-copy="8082757037">Copy</button></div>
+        <button class="primary block" value="close">Close</button>
       </form>
     </dialog>
 

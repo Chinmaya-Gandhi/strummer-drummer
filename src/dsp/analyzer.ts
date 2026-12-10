@@ -45,6 +45,14 @@ const SAME_NOTE_SEC = 0.045;
 const KEEP_SEC = 12;
 /** Wait at most this long for a confident lock, then go with the best guess. */
 export const MAX_LISTEN_SEC = 9.5;
+/**
+ * A tune's notes say less about the beat than strums do, and a sung line that
+ * sits loosely on the beat can make a wrong tempo look plausible. So a tune
+ * waits for a surer reading: in sweeps of the test hum, 18 of 224 starting
+ * points locked 6-8% fast at 0.5, none at 0.75, and every lock still came
+ * within 8 s.
+ */
+const MELODIC_CONFIDENCE = 0.75;
 
 /**
  * The listening brain. Feed it microphone blocks; it reports levels, onsets,
@@ -368,7 +376,7 @@ export class Analyzer {
       h.slice(-3).every((e) => Math.abs(e.bpm / est.bpm - 1) < 0.025);
     // About a bar and a half, so there is something to find "1" in.
     const enoughTime = elapsed >= Math.max(3.0, 5.5 * est.period) && ons.length >= 6;
-    const good = est.confidence >= 0.5 && est.gridFit >= 0.5;
+    const good = est.confidence >= (melodic ? MELODIC_CONFIDENCE : 0.5) && est.gridFit >= 0.5;
     const forced = elapsed >= MAX_LISTEN_SEC;
     if (!((stable && enoughTime && good) || forced)) return;
 

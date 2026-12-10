@@ -1,10 +1,12 @@
 import { JamController, type JamInfo, type JamState } from '../app/controller';
 import { MicError } from '../audio/engine';
 import type { RecordedTrack } from '../audio/mixdown';
+import { peaks, trimMp3, trimWav } from '../audio/trim';
 import { INSTRUMENT_NAMES, STYLES, STYLE_ORDER } from '../music/styles';
 import type { Intensity, StyleId } from '../music/types';
 import { MAX_LISTEN_SEC } from '../dsp/analyzer';
-import type { Settings } from '../settings';
+import { MAX_FAVOURITES, type Favourite, type Settings } from '../settings';
+import { qrEncode, qrPath, type QrMatrix } from './qr';
 import { BeatDots, GrooveView, Orb } from './visuals';
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector<T>(sel)!;
@@ -35,7 +37,7 @@ export function startApp(jam: JamController): void {
   // ---------- No selecting or copying ----------
   // Long-pressing text on a phone selects it and pops up a search or copy menu
   // in the middle of a song. Only fields and links keep their menus.
-  const keepsMenu = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, a, audio');
+  const keepsMenu = (t: EventTarget | null) => t instanceof Element && !!t.closest('input, textarea, a, audio, .selectable');
   document.addEventListener('contextmenu', (e) => {
     if (!keepsMenu(e.target)) e.preventDefault();
   });
@@ -85,6 +87,8 @@ export function startApp(jam: JamController): void {
   }
 
   let lastInfo: JamInfo | null = null;
+  /** This jam's groove, for Save as favourite (none until the drums play). */
+  let grooveInfo: JamInfo | null = null;
   const styleOpts: Opt<Settings['style']>[] = [
     { value: 'auto', label: 'Auto', title: 'Pick a style from how you play' },
     ...CHIP_ORDER.map((id) => ({ value: id, label: STYLES[id].name, title: STYLES[id].blurb })),
@@ -137,7 +141,7 @@ export function startApp(jam: JamController): void {
     [
       { value: 'auto', label: 'Auto', title: 'Follows how hard you play' },
       { value: '1', label: 'Soft' },
-      { value: '2', label: 'Medium' },
+      { value: '2', label: 'Mid', title: 'Medium' },
       { value: '3', label: 'Full' },
     ],
     () => String(s.energy),
@@ -146,6 +150,19 @@ export function startApp(jam: JamController): void {
       jam.applySettings();
     },
   );
+
+  // Chorus: the groove a notch up until it's tapped again.
+  const chorusBtn = $<HTMLButtonElement>('#btn-chorus');
+  const toggleChorus = () => {
+    const on = !jam.chorus;
+    jam.setChorus(on);
+    toast(on ? 'Chorus: a fill, then the groove lifts on “1”.' : 'Back to the verse on the next “1”.', false, 1600);
+  };
+  chorusBtn.addEventListener('click', toggleChorus);
+  refreshers.push(() => {
+    chorusBtn.setAttribute('aria-pressed', String(jam.chorus));
+    chorusBtn.disabled = jam.state !== 'playing' && jam.state !== 'paused' && jam.state !== 'resuming';
+  });
 
   const recNote = () => {
     if (live()) toast('Recording settings apply to your next jam.');
@@ -243,9 +260,60 @@ export function startApp(jam: JamController): void {
   });
   const help = $<HTMLDialogElement>('#help');
   $('#btn-help').addEventListener('click', () => help.showModal());
-  for (const d of [dialog, help]) {
+  const support = $<HTMLDialogElement>('#support');
+  $('#btn-support').addEventListener('click', () => {
+    drawQr();
+    support.showModal();
+  });
+  for (const d of [dialog, help, support]) {
     d.addEventListener('click', (e) => {
       if (e.target === d) d.close();
+    });
+  }
+
+  // ---------- Support: a UPI QR code, and the ID to copy ----------
+  const qrBox = $('.qr-box');
+  let qr: QrMatrix | null = null;
+  function drawQr(): QrMatrix {
+    if (qr) return qr;
+    qr = qrEncode(qrBox.dataset.upi!);
+    const n = qr.length + 8;
+    const svg = $('#upi-qr');
+    svg.setAttribute('viewBox', `0 0 ${n} ${n}`);
+    svg.innerHTML = `<rect width="${n}" height="${n}" fill="#fff"/><path d="${qrPath(qr)}" fill="#000"/>`;
+    return qr;
+  }
+  $('#btn-save-qr').addEventListener('click', () => {
+    const m = drawQr();
+    const scale = 12;
+    const n = (m.length + 8) * scale;
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, n, n);
+    g.fillStyle = '#000';
+    m.forEach((row, y) => row.forEach((dark, x) => dark && g.fillRect((x + 4) * scale, (y + 4) * scale, scale, scale)));
+    c.toBlob((blob) => {
+      if (!blob) return;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'strummer-drummer-upi-qr.png';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }, 'image/png');
+  });
+  for (const b of $$<HTMLButtonElement>('[data-copy]')) {
+    b.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(b.dataset.copy!);
+        b.textContent = 'Copied';
+        setTimeout(() => (b.textContent = 'Copy'), 1600);
+      } catch {
+        toast('Copying did not work here. Press and hold the text to copy it.', true);
+      }
     });
   }
 
@@ -351,6 +419,7 @@ export function startApp(jam: JamController): void {
 
   jam.onState = (st: JamState) => {
     document.body.dataset.state = st;
+    if (st === 'starting') grooveInfo = null;
     startBtn.removeAttribute('aria-busy');
     if (st !== 'paused' && st !== 'resuming') overlay.hidden = true;
     switch (st) {
@@ -460,7 +529,13 @@ export function startApp(jam: JamController): void {
     lastInfo = info;
     bpmOut.textContent = String(Math.round(info.bpm));
     const st = STYLES[info.style];
-    nowPlaying.innerHTML = `<b>${st.name}</b> · ${INSTRUMENT_NAMES[info.instrument]} · ${info.beatsPerBar}/4 · ${ENERGY_NAMES[info.intensity]}`;
+    nowPlaying.innerHTML = `<b>${st.name}</b> · ${INSTRUMENT_NAMES[info.instrument]} · ${info.beatsPerBar}/4 · ${ENERGY_NAMES[info.intensity]}${info.chorus ? ' · chorus' : ''}${info.machine ? ' · drum machine' : ''}`;
+    grooveInfo = info;
+    // The drum machine starts next time where it was left.
+    if (info.machine && Math.round(info.bpm) !== s.machineBpm) {
+      s.machineBpm = Math.round(info.bpm);
+      jam.save();
+    }
     if (changedBeats) dots.setBeats(info.beatsPerBar);
     refreshAll();
   };
@@ -555,7 +630,7 @@ export function startApp(jam: JamController): void {
   }
 
   document.addEventListener('keydown', (e) => {
-    if (e.target instanceof HTMLInputElement || dialog.open || help.open || e.repeat) return;
+    if (e.target instanceof HTMLInputElement || dialog.open || help.open || support.open || e.repeat) return;
     const onButton = e.target instanceof HTMLButtonElement;
     if (e.code === 'Space' && !onButton) {
       if (jam.state === 'idle' || jam.state === 'review') {
@@ -567,8 +642,27 @@ export function startApp(jam: JamController): void {
       }
     } else if (e.code === 'Escape' && live()) void jam.stop();
     else if (e.key === 't' && jamming()) onTap();
+    else if (e.key === 'c' && jam.state === 'playing') toggleChorus();
     else if ((e.key === '1' || e.key === '2' || e.key === '4') && jam.state === 'playing') jam.endIn(Number(e.key));
   });
+
+  // ---------- The mic bar ----------
+  const micMeterEl = $('#mic-meter');
+  const micFill = $('#mic-fill');
+  const micQuiet = $('#mic-quiet');
+  let micShown = 0;
+  /** What the microphone hears (dBFS, -60 to 0), and the mark under which you count as quiet. */
+  function drawMic() {
+    const m = jam.micMeter();
+    const pos = (x: number) => clamp((20 * Math.log10(Math.max(x, 1e-6)) + 60) / 60, 0, 1);
+    const target = pos(m.rms);
+    // Up at once, down gently, like a level meter.
+    micShown = target > micShown ? target : micShown + (target - micShown) * 0.12;
+    micFill.style.transform = `scaleX(${micShown.toFixed(3)})`;
+    micQuiet.hidden = m.quietRms === null;
+    if (m.quietRms !== null) micQuiet.style.left = `${(pos(m.quietRms) * 100).toFixed(1)}%`;
+    micMeterEl.classList.toggle('quiet', m.quiet);
+  }
 
   // ---------- Animation loop ----------
   let raf = 0;
@@ -612,11 +706,16 @@ export function startApp(jam: JamController): void {
         }
         if (step.bar >= 0 && !enteredBar) {
           enteredBar = true;
-          baseHint = s.energy === 'auto' ? 'Dig in for more groove, ease off to calm it.' : '';
+          baseHint = jam.machine
+            ? 'Drum machine: the tempo stays put. Listen again to follow your playing.'
+            : s.energy === 'auto'
+              ? 'Dig in for more groove, ease off to calm it.'
+              : '';
         }
         if (step.ending && !jam.ringingOut && jam.finaleBars === null) baseHint = 'Wrapping up…';
       }
       groove.draw();
+      drawMic();
       // The red line: the drums are about to stop.
       const line = jam.stopLine();
       const now = jam.engine.heardTime();
@@ -640,11 +739,30 @@ export function startApp(jam: JamController): void {
   // ---------- Review ----------
   let urls: string[] = [];
   const TRACK_NAMES: Record<RecordedTrack['id'], string> = { mix: 'Full mix', guitar: 'Your playing', drums: 'Drums & percussion' };
-  const fmtTime = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.round(sec % 60)).padStart(2, '0')}`;
+  const fmtTime = (sec: number) => {
+    const t = Math.round(sec);
+    return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+  };
   const fmtSize = (bytes: number) => (bytes > 1e6 ? `${(bytes / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1e3))} KB`);
   let files: File[] = [];
 
+  /** The recording as made, and the part of it to keep (seconds). */
+  let fullTracks: RecordedTrack[] = [];
+  let fullDur = 0;
+  let keep = { from: 0, to: 0 };
+
   function showReview() {
+    fullTracks = jam.recording?.tracks ?? [];
+    fullDur = fullTracks.length ? Math.max(...fullTracks.map((t) => t.duration)) : 0;
+    keep = { from: 0, to: fullDur };
+    showGrooveSave();
+    setupTrim();
+    renderTracks(fullTracks);
+  }
+
+  /** The players and downloads, for the whole recording or the part kept. */
+  function renderTracks(tracks: RecordedTrack[]) {
+    for (const a of $$<HTMLAudioElement>('#tracks audio')) a.pause();
     urls.forEach((u) => URL.revokeObjectURL(u));
     urls = [];
     files = [];
@@ -654,7 +772,7 @@ export function startApp(jam: JamController): void {
     const dl = $<HTMLButtonElement>('#btn-download');
     const share = $<HTMLButtonElement>('#btn-share');
     const meta = $('#review-meta');
-    if (!rec || !rec.tracks.length) {
+    if (!rec || !tracks.length) {
       meta.textContent = '';
       const p = document.createElement('p');
       p.className = 'card empty';
@@ -667,9 +785,9 @@ export function startApp(jam: JamController): void {
     const d = rec.at;
     const pad = (n: number) => String(n).padStart(2, '0');
     const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
-    const dur = Math.max(...rec.tracks.map((t) => t.duration));
-    meta.textContent = `${fmtTime(dur)} · ${rec.format.toUpperCase()} · ${rec.mode === 'mix' ? 'one mix' : 'separate tracks'}${rec.full ? ' · hit the length limit' : ''}`;
-    for (const t of rec.tracks) {
+    const dur = Math.max(...tracks.map((t) => t.duration));
+    meta.textContent = `${fmtTime(dur)} · ${rec.format.toUpperCase()} · ${rec.mode === 'mix' ? 'one mix' : 'separate tracks'}${rec.full ? ' · hit the length limit' : ''}${tracks === fullTracks ? '' : ' · trimmed'}`;
+    for (const t of tracks) {
       const name = `strummer-drummer-${stamp}${t.id === 'mix' ? '' : `-${t.id === 'guitar' ? 'you' : t.id}`}.${t.ext}`;
       const file = new File([t.data as BlobPart], name, { type: t.mime });
       files.push(file);
@@ -713,6 +831,205 @@ export function startApp(jam: JamController): void {
   $('#btn-new').addEventListener('click', () => {
     for (const a of $$<HTMLAudioElement>('#tracks audio')) a.pause();
     jam.reset();
+  });
+
+  // ---------- Drum machine and favourites ----------
+  const favsEl = $('#favs');
+  const favName = (f: Favourite) => `${STYLES[f.style].name} · ${INSTRUMENT_NAMES[f.instrument]} · ${f.bpm} BPM`;
+  const sameFav = (a: Favourite, b: Favourite) => a.style === b.style && a.instrument === b.instrument && a.bpm === b.bpm;
+  $('#btn-machine').addEventListener('click', () => void jam.startMachine(s.machineBpm));
+  let favsShown = '';
+  refreshers.push(() => {
+    const sig = JSON.stringify([s.machineBpm, s.favourites]);
+    if (sig === favsShown) return;
+    favsShown = sig;
+    $('#machine-bpm').textContent = String(s.machineBpm);
+    favsEl.replaceChildren();
+    favsEl.hidden = !s.favourites.length;
+    s.favourites.forEach((f, i) => {
+      const chip = document.createElement('span');
+      chip.className = 'fav';
+      const go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'fav-go';
+      go.title = 'Start the drum machine with this groove';
+      go.innerHTML = '<svg aria-hidden="true"><use href="#i-star" /></svg>';
+      go.append(favName(f));
+      go.addEventListener('click', () => {
+        s.style = f.style;
+        s.instrument = f.instrument;
+        s.energy = f.energy;
+        jam.save();
+        refreshAll();
+        void jam.startMachine(f.bpm);
+      });
+      const x = document.createElement('button');
+      x.type = 'button';
+      x.className = 'fav-x';
+      x.textContent = '×';
+      x.title = 'Remove';
+      x.setAttribute('aria-label', `Remove ${favName(f)}`);
+      x.addEventListener('click', () => {
+        s.favourites.splice(i, 1);
+        jam.save();
+        refreshAll();
+      });
+      chip.append(go, x);
+      favsEl.append(chip);
+    });
+  });
+
+  // Save as favourite, after a jam.
+  const grooveSave = $('#groove-save');
+  const favBtn = $<HTMLButtonElement>('#btn-fav');
+  let reviewFav: Favourite | null = null;
+  function showGrooveSave() {
+    const info = grooveInfo;
+    reviewFav = info ? { style: info.style, instrument: info.instrument, bpm: Math.round(info.bpm), energy: s.energy } : null;
+    grooveSave.hidden = !reviewFav;
+    if (!reviewFav) return;
+    const f = reviewFav;
+    $('#groove-name').textContent = favName(f);
+    const saved = s.favourites.some((o) => sameFav(o, f));
+    favBtn.disabled = saved;
+    favBtn.classList.toggle('saved', saved);
+    favBtn.querySelector('span')!.textContent = saved ? 'Saved as favourite' : 'Save as favourite';
+  }
+  favBtn.addEventListener('click', () => {
+    const f = reviewFav;
+    if (!f) return;
+    s.favourites = [f, ...s.favourites.filter((o) => !sameFav(o, f))].slice(0, MAX_FAVOURITES);
+    jam.save();
+    showGrooveSave();
+    refreshAll();
+    toast('Saved. It is on the start screen now.');
+  });
+
+  // ---------- Trim ----------
+  const trimCard = $('#trim');
+  const trimStart = $<HTMLInputElement>('#trim-start');
+  const trimEnd = $<HTMLInputElement>('#trim-end');
+  const trimRange = $<HTMLOutputElement>('#trim-range');
+  const trimReset = $<HTMLButtonElement>('#btn-trim-reset');
+  const trimCanvas = $<HTMLCanvasElement>('#trim-canvas');
+  const shadeL = $('#trim-shade-l');
+  const shadeR = $('#trim-shade-r');
+  /** The handles' width: the waveform runs between their centres at either end. */
+  const THUMB = 22;
+  let wave: Float32Array | null = null;
+  const fraction = (inp: HTMLInputElement) => Number(inp.value) / 1000;
+
+  function setupTrim() {
+    trimCard.hidden = fullDur < 2;
+    trimStart.value = '0';
+    trimEnd.value = '1000';
+    wave = null;
+    showKeep();
+    drawWave();
+    const tracks = fullTracks;
+    if (trimCard.hidden) return;
+    void wavePeaks(tracks).then((p) => {
+      if (tracks !== fullTracks) return;
+      wave = p;
+      drawWave();
+    });
+  }
+
+  /** The loudest moments across the recording's tracks, for the waveform. */
+  async function wavePeaks(tracks: RecordedTrack[]): Promise<Float32Array | null> {
+    try {
+      const ctx = new OfflineAudioContext(1, 1, 44100);
+      let out: Float32Array | null = null;
+      for (const t of tracks) {
+        const buf = await ctx.decodeAudioData(t.data.slice().buffer as ArrayBuffer);
+        const chans = Array.from({ length: buf.numberOfChannels }, (_, c) => buf.getChannelData(c));
+        const p = peaks(chans, 480);
+        if (!out) out = p;
+        else for (let i = 0; i < p.length; i++) out[i] = Math.max(out[i], p[i]);
+      }
+      return out;
+    } catch {
+      return null;
+    }
+  }
+
+  function drawWave() {
+    const w = trimCanvas.clientWidth;
+    const h = trimCanvas.clientHeight;
+    if (!w || !h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    trimCanvas.width = Math.round(w * dpr);
+    trimCanvas.height = Math.round(h * dpr);
+    const g = trimCanvas.getContext('2d')!;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, w, h);
+    g.fillStyle = 'rgba(255, 179, 71, 0.8)';
+    const x0 = THUMB / 2;
+    const span = w - THUMB;
+    const mid = h / 2;
+    if (!wave) {
+      g.fillRect(x0, mid - 0.5, span, 1);
+      return;
+    }
+    const n = wave.length;
+    for (let i = 0; i < n; i++) {
+      // A square root lifts the quiet parts, so a soft intro still shows.
+      const a = Math.max(0.5, Math.sqrt(wave[i]) * (mid - 3));
+      g.fillRect(x0 + (i * span) / n, mid - a, Math.max(1, span / n - 0.6), 2 * a);
+    }
+  }
+  new ResizeObserver(() => drawWave()).observe(trimCanvas);
+
+  function showKeep() {
+    const a = fraction(trimStart);
+    const b = fraction(trimEnd);
+    shadeL.style.width = `calc(${THUMB / 2}px + (100% - ${THUMB}px) * ${a})`;
+    shadeR.style.width = `calc(${THUMB / 2}px + (100% - ${THUMB}px) * ${1 - b})`;
+    trimRange.textContent = `${fmtTime(a * fullDur)} – ${fmtTime(b * fullDur)}`;
+    trimReset.hidden = a === 0 && b === 1;
+  }
+
+  function trimmedTracks(): RecordedTrack[] {
+    if (keep.from <= 0.005 && keep.to >= fullDur - 0.005) return fullTracks;
+    return fullTracks.map((t) => ({
+      ...t,
+      data: t.ext === 'mp3' ? trimMp3(t.data, keep.from, keep.to) : trimWav(t.data, keep.from, keep.to),
+      duration: Math.max(0, Math.min(t.duration, keep.to) - keep.from),
+    }));
+  }
+
+  function applyTrim() {
+    keep = { from: fraction(trimStart) * fullDur, to: fraction(trimEnd) * fullDur };
+    renderTracks(trimmedTracks());
+  }
+
+  for (const inp of [trimStart, trimEnd]) {
+    inp.addEventListener('input', () => {
+      // The ends can't cross: keep at least a second.
+      const gap = Math.min(1000, Math.ceil(1000 / Math.max(fullDur, 1)));
+      let a = Number(trimStart.value);
+      let b = Number(trimEnd.value);
+      if (b - a < gap) {
+        if (inp === trimStart) a = Math.max(0, b - gap);
+        else b = Math.min(1000, a + gap);
+        trimStart.value = String(a);
+        trimEnd.value = String(b);
+      }
+      showKeep();
+    });
+    inp.addEventListener('change', applyTrim);
+  }
+  trimReset.addEventListener('click', () => {
+    trimStart.value = '0';
+    trimEnd.value = '1000';
+    showKeep();
+    applyTrim();
+  });
+  $('#btn-trim-play').addEventListener('click', () => {
+    for (const a of $$<HTMLAudioElement>('#tracks audio')) {
+      a.currentTime = 0;
+      void a.play();
+    }
   });
 
   window.addEventListener('beforeunload', (e) => {

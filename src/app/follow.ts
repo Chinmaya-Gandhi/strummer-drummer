@@ -26,6 +26,13 @@ export interface FollowOptions {
 
 const FOLLOW_DEFAULTS: FollowOptions = { alpha: 0.6, beta: 0.25, maxNudge: 0.02, maxDev: 0.08, maxStep: 0.008, window: 0.15 };
 
+/**
+ * What a bar showed the follower: nothing yet, too few strums near the beat,
+ * strums all over, strums that jumped to the other side of the 8th since the
+ * last good bar (the drums slipped an 8th against the player), or a usable reading.
+ */
+export type FollowStatus = 'none' | 'few' | 'spread' | 'slip' | 'ok';
+
 export interface Correction {
   /** Move the grid by this many seconds (positive = later). */
   nudge: number;
@@ -46,6 +53,12 @@ export class TempoFollower {
   private errs: number[] = [];
   private times: number[] = [];
   private bias: number | null = null;
+  /** What the last bar showed. */
+  status: FollowStatus = 'none';
+  /** The last bar asked for more tempo change than the follower may make. */
+  pinned = false;
+  /** The last good bar's median error. */
+  private lastErr: number | null = null;
   /** The first steady bar: its median error, when that was, and when the bar began. */
   private first: { err: number; at: number; from: number } | null = null;
   private readonly o: FollowOptions;
@@ -74,11 +87,22 @@ export class TempoFollower {
     const times = this.times;
     this.errs = [];
     this.times = [];
-    if (errs.length < 3) return null;
+    this.pinned = false;
+    if (errs.length < 3) {
+      this.status = 'few';
+      return null;
+    }
     const m = median(errs);
     // Strums all over the place: not a timing signal (fills, rubato, noise).
     const spread = median(errs.map((e) => Math.abs(e - m)));
-    if (spread > 0.06 * period) return null;
+    if (spread > 0.06 * period) {
+      this.status = 'spread';
+      return null;
+    }
+    // Too far from the last good bar to be the same player drifting: a slip.
+    const slipped = this.lastErr !== null && Math.abs(m - this.lastErr) > 0.15 * period;
+    this.lastErr = m;
+    this.status = slipped ? 'slip' : 'ok';
     if (this.bias === null) {
       // The first bar says where the player sits against the drums. But when
       // the lock is a little off, its error has already grown for half a bar,
@@ -100,7 +124,11 @@ export class TempoFollower {
     this.bias += 0.06 * e;
     const nudge = clamp(this.o.alpha * e, -this.o.maxNudge, this.o.maxNudge);
     const step = clamp((this.o.beta * e) / beatsPerBar, -this.o.maxStep * period, this.o.maxStep * period);
-    const p = clamp(period + step, this.basePeriod * (1 - this.o.maxDev), this.basePeriod * (1 + this.o.maxDev));
+    const lo = this.basePeriod * (1 - this.o.maxDev);
+    const hi = this.basePeriod * (1 + this.o.maxDev);
+    const p = clamp(period + step, lo, hi);
+    // As far from the lock as it may go, and the player still well away.
+    this.pinned = (period + step < lo || period + step > hi) && Math.abs(e) > 0.04 * period;
     if (Math.abs(nudge) < 0.0005 && Math.abs(p - period) < 1e-6) return null;
     return { nudge, period: p };
   }
@@ -111,6 +139,42 @@ export class TempoFollower {
     this.times = [];
     this.bias = null;
     this.first = null;
+    this.lastErr = null;
+    this.status = 'none';
+    this.pinned = false;
+  }
+}
+
+/**
+ * Notices when the player has clearly left the drums' tempo, so the jam can
+ * listen again instead of staying within the follower's reach. A bar counts
+ * against the drums when the player is heard but their strums no longer sit
+ * near the beat or slip an 8th against it, or when the follower is as far from the lock as it may go and
+ * still off. A tune's notes sit loosely on the beat anyway, so for one only the
+ * follower's limit starts a count. Three such bars in a row: the beat is lost.
+ */
+export class BeatLossDetector {
+  private lost = 0;
+
+  constructor(
+    private readonly melodic: boolean,
+    private readonly bars = 3,
+  ) {}
+
+  /** Once a bar, after the follower's barEnd. True when the beat is lost. */
+  bar(status: FollowStatus, pinned: boolean, playing: boolean, onsets: number): boolean {
+    if (!playing) {
+      this.lost = 0;
+      return false;
+    }
+    const scattered = (status === 'few' || status === 'spread' || status === 'slip') && onsets >= 4;
+    const off = pinned || (scattered && (!this.melodic || this.lost > 0));
+    this.lost = off ? this.lost + 1 : 0;
+    return this.lost >= this.bars;
+  }
+
+  reset(): void {
+    this.lost = 0;
   }
 }
 
@@ -215,6 +279,11 @@ export class PresenceMonitor {
   /** When the guitar went quiet (null while it plays). */
   get since(): number | null {
     return this.quietSince;
+  }
+
+  /** Loudness under which (with little tone in it) the player counts as quiet. */
+  get quietRms(): number {
+    return 0.35 * this.baseRms;
   }
 
   /** After a pause: what happened before it no longer counts. */

@@ -6,7 +6,7 @@ import { AudioEngine } from '../audio/engine';
 import { GrooveClock } from '../audio/clock';
 import type { StepInfo } from '../audio/scheduler';
 import type { RecFormat, RecordedTrack, RecTracks } from '../audio/mixdown';
-import { EnergyFollower, PresenceMonitor, TempoFollower, entryAfterGo, fitGrid, median, type GoEntry, type GoReading } from './follow';
+import { BeatLossDetector, EnergyFollower, PresenceMonitor, TempoFollower, entryAfterGo, fitGrid, median, type GoEntry, type GoReading } from './follow';
 import { saveSettings, type Settings } from '../settings';
 
 export type JamState = 'idle' | 'starting' | 'countdown' | 'listening' | 'playing' | 'paused' | 'resuming' | 'saving' | 'review';
@@ -27,6 +27,10 @@ export interface JamInfo {
   beatsPerBar: number;
   /** The style the analysis picked (null after a tapped start). */
   detected: StyleId | null;
+  /** Heading for, or in, a chorus. */
+  chorus: boolean;
+  /** A drum machine: a set tempo, nothing followed. */
+  machine: boolean;
 }
 
 export interface Recording {
@@ -68,6 +72,13 @@ export class JamController {
   private follower: TempoFollower | null = null;
   private presence: PresenceMonitor | null = null;
   private energy: EnergyFollower | null = null;
+  private loss: BeatLossDetector | null = null;
+  /** Onsets heard since the last bar line, while playing. */
+  private barOnsets = 0;
+  /** The microphone's latest loudness while playing (see micMeter). */
+  private micRms = 0;
+  /** A drum machine: drums at a set tempo, with nothing listened for or followed. */
+  machine = false;
   private detected: StyleId | null = null;
   private lockSwing = 0;
   private committed = false;
@@ -177,8 +188,30 @@ export class JamController {
   // ---- Start and stop ----
 
   async start(): Promise<void> {
-    if (this.state !== 'idle' && this.state !== 'review') return;
+    const run = await this.open();
+    if (run === null) return;
+    const ctx = this.engine.ctx!;
+    const rec = { format: this.settings.format, tracks: this.settings.tracks, delaySec: this.rt };
+    if (!this.settings.countIn) {
+      this.jamStart = ctx.currentTime;
+      this.engine.startRecording(rec);
+      this.beginListening();
+      return;
+    }
+    const go = this.scheduleCountIn();
+    this.jamStart = this.go! - 0.1;
+    this.engine.startRecording({ ...rec, fromTime: this.jamStart });
+    this.setState('countdown');
+    if (!(await this.countDown(go, () => run === this.run))) return;
+    // The beep is no strum, and no "1": listen from just after it.
+    this.beginListening(this.go! + 0.1);
+  }
+
+  /** Opens the audio and the microphone for a new jam. Returns its run, or null if it could not start. */
+  private async open(): Promise<number | null> {
+    if (this.state !== 'idle' && this.state !== 'review') return null;
     const run = ++this.run;
+    this.machine = false;
     this.recording = null;
     this.setState('starting');
     await this.closing;
@@ -187,7 +220,7 @@ export class JamController {
     } catch (err) {
       this.setState('idle');
       this.onError(err as Error);
-      return;
+      return null;
     }
     const sched = this.engine.scheduler!;
     sched.onStep = (s) => this.onStep(s);
@@ -211,21 +244,38 @@ export class JamController {
     this.entry = null;
     this.readings = [];
     void this.keepAwake(true);
+    return run;
+  }
+
+  /**
+   * A drum machine: the drums start right away at `bpm` in the chosen style,
+   * after count-in beeps at that tempo when the count-in is on (the drums'
+   * pickup fill takes the last beat). Nothing is listened for or followed;
+   * Listen again turns it into a jam that follows the player.
+   */
+  async startMachine(bpm: number): Promise<void> {
+    const run = await this.open();
+    if (run === null) return;
     const ctx = this.engine.ctx!;
-    const rec = { format: this.settings.format, tracks: this.settings.tracks, delaySec: this.rt };
-    if (!this.settings.countIn) {
-      this.jamStart = ctx.currentTime;
-      this.engine.startRecording(rec);
-      this.beginListening();
-      return;
-    }
-    const go = this.scheduleCountIn();
-    this.jamStart = this.go! - 0.1;
-    this.engine.startRecording({ ...rec, fromTime: this.jamStart });
-    this.setState('countdown');
-    if (!(await this.countDown(go, () => run === this.run))) return;
-    // The beep is no strum, and no "1": listen from just after it.
-    this.beginListening(this.go! + 0.1);
+    this.machine = true;
+    this.jamStart = ctx.currentTime;
+    this.engine.startRecording({ format: this.settings.format, tracks: this.settings.tracks, delaySec: this.rt });
+    this.setFinale(null);
+    this.ringing = false;
+    this.listenStart = ctx.currentTime;
+    this.firstStrumThisRound = null;
+    this.taps = [];
+    this.strums = [];
+    this.presenceLog = [];
+    const style = this.pickStyle();
+    const period = 60 / clamp(Math.round(bpm), MIN_BPM, MAX_BPM);
+    const bpb = STYLES[style].beatsPerBar;
+    const first = ctx.currentTime + 0.3;
+    const beeps = this.settings.countIn ? bpb - 1 : 0;
+    for (let k = 0; k < beeps; k++) this.engine.beep(first + k * period, k === 0 ? 1318.5 : 987.8, k === 0 ? 0.22 : 0.17);
+    // "1" comes after the beeps and the pickup's beat; the grid is where the microphone hears it.
+    const one = first + (beeps + 1) * period;
+    this.enterPlay(this.manualLock(style, period, one + this.rt, 0, 0), true);
   }
 
   /**
@@ -406,6 +456,7 @@ export class JamController {
     if (!still()) return;
     this.pausedTotal += Math.max(0, back - this.pausedAt);
     this.follower = new TempoFollower(period);
+    this.loss?.reset();
     this.presence?.restart();
     this.engine.setMode('play');
     this.setState('playing');
@@ -485,6 +536,7 @@ export class JamController {
   /** Drop the groove and find the beat again. */
   relisten(): void {
     if (this.state !== 'playing') return;
+    this.machine = false;
     this.engine.scheduler?.stop(0.15);
     this.beginListening();
   }
@@ -508,7 +560,10 @@ export class JamController {
             // they can arrive after a later strum.
             this.firstOnset = Math.min(this.firstOnset ?? Infinity, e.onset.time);
             this.firstStrumThisRound = Math.min(this.firstStrumThisRound ?? Infinity, e.onset.time);
-          } else if (this.state === 'playing') this.followOnset(e.onset.time, e.onset.rel);
+          } else if (this.state === 'playing') {
+            this.barOnsets++;
+            this.followOnset(e.onset.time, e.onset.rel);
+          }
           break;
         case 'estimate':
           if (this.state === 'listening') this.onEstimate(e.bpm);
@@ -518,7 +573,10 @@ export class JamController {
           break;
         case 'presence':
           if (this.go !== null && this.entry === null) this.watchEntry(e);
-          if (this.state === 'playing') this.presence?.push(e.time, e.tonal, e.rms);
+          if (this.state === 'playing') {
+            this.micRms = e.rms;
+            this.presence?.push(e.time, e.tonal, e.rms);
+          }
           else if (this.state === 'listening') {
             this.presenceLog.push({ time: e.time, tonal: e.tonal, rms: e.rms });
             if (this.presenceLog.length > 80) this.presenceLog.shift();
@@ -601,6 +659,8 @@ export class JamController {
     // Taps set the grid on purpose; a found lock is refined just before "1".
     this.refinePending = !tapped;
     this.follower = new TempoFollower(period);
+    this.loss = new BeatLossDetector(lock.melodic);
+    this.barOnsets = 0;
     // How the guitar sounded while we listened, measured the way the presence
     // monitor measures it while we play (so a steady player stays at medium).
     const level = this.listenLevel();
@@ -659,7 +719,7 @@ export class JamController {
   }
 
   private followOnset(t: number, rel: number): void {
-    if (!this.settings.follow || !this.follower) return;
+    if (!this.settings.follow || this.machine || !this.follower) return;
     let best: { time: number; period: number } | null = null;
     for (const b of this.beats) if (!best || Math.abs(b.time - t) < Math.abs(best.time - t)) best = b;
     if (best && Math.abs(best.time - t) < best.period) this.follower.add(t, best.time, best.period, rel);
@@ -672,15 +732,31 @@ export class JamController {
     if (!d || !c || !ctx || bar < 0) return;
     if (bar === 0 && this.refinePending) this.refineEntry(c);
 
-    if (this.settings.follow && this.follower && bar >= 1 && c.pendingPeriod === null) {
-      const corr = this.follower.barEnd(c.period, c.bpb);
+    if (this.settings.follow && !this.machine && this.follower && bar >= 1 && c.pendingPeriod === null) {
+      const f = this.follower;
+      const corr = f.barEnd(c.period, c.bpb);
       if (corr) {
         dbg('follow', { bar, nudgeMs: r3(corr.nudge * 1000), bpm: r3(60 / corr.period) });
         c.nudge(corr.nudge);
         c.setPeriod(clamp(corr.period, 60 / MAX_BPM, 60 / MIN_BPM));
         if (Math.abs(60 / c.period - this.lastInfoBpm) >= 0.5) this.emitInfo();
       }
+      // The player has clearly left the drums' tempo: find it again.
+      const loss = this.loss;
+      const playing = this.presence ? this.presence.since === null : this.barOnsets >= 4;
+      const ending = d.finaleBar !== null || d.endingPending || d.inEnding;
+      if (!ending && loss && loss.bar(f.status, f.pinned, playing, this.barOnsets)) {
+        dbg('lost', { bar, status: f.status, pinned: f.pinned, onsets: this.barOnsets });
+        loss.reset();
+        // Not from inside the scheduler's own call.
+        setTimeout(() => {
+          if (this.state !== 'playing' || this.drummer !== d) return;
+          this.onMessage('Your tempo changed a lot, so the drums are listening again.');
+          this.relisten();
+        }, 0);
+      }
     }
+    this.barOnsets = 0;
 
     const level = this.presence?.takeBarLevel() ?? null;
     if (this.settings.energy === 'auto' && this.energy && level !== null) {
@@ -759,6 +835,8 @@ export class JamController {
       intensity: intensity ?? cfg.intensity,
       beatsPerBar: STYLES[cfg.style].beatsPerBar,
       detected: this.detected,
+      chorus: d.chorus,
+      machine: this.machine,
     });
   }
 
@@ -808,6 +886,7 @@ export class JamController {
     c.setPeriod(60 / b);
     if (c.pendingPeriod !== null) c.setPeriodAtBar(60 / b);
     this.follower = new TempoFollower(60 / b);
+    this.loss?.reset();
     this.emitInfo();
   }
 
@@ -822,12 +901,52 @@ export class JamController {
     }
     c.setPeriodAtBar(60 / bpm);
     this.follower = new TempoFollower(60 / bpm);
+    this.loss?.reset();
     this.emitInfo();
   }
 
   /** Move "1" a beat later. */
   moveOne(): void {
     this.clock?.shiftOne();
+  }
+
+  /** Into a chorus or back to the verse (see Drummer.setChorus). */
+  setChorus(on: boolean): void {
+    const d = this.drummer;
+    if (!d || (this.state !== 'playing' && this.state !== 'paused' && this.state !== 'resuming')) return;
+    d.setChorus(on);
+    this.emitInfo();
+  }
+
+  /** Where the song is heading: a chorus, or the verse. */
+  get chorus(): boolean {
+    return this.drummer?.chorus ?? false;
+  }
+
+  /** What the microphone hears while the drums play, and the loudness under which the player counts as quiet. */
+  micMeter(): { rms: number; quietRms: number | null; quiet: boolean } {
+    const p = this.presence;
+    return { rms: this.micRms, quietRms: p ? p.quietRms : null, quiet: p ? p.since !== null : false };
+  }
+
+  /** A lock made by hand (taps, or the drum machine): `down` is a "1" where the microphone hears it. */
+  private manualLock(style: StyleId, period: number, down: number, rms: number, tonal: number): LockResult {
+    return {
+      bpm: 60 / period,
+      period,
+      downbeatTime: down,
+      beatsPerBar: STYLES[style].beatsPerBar,
+      feel: { subdivision: 'eighth', swing: 0, offbeat: false, percussive: false, density: 2 },
+      style,
+      confidence: 1,
+      elapsed: 0,
+      forced: false,
+      guitarRms: rms,
+      guitarTonal: tonal,
+      onsetCount: 0,
+      barScores: { s3: 0, s4: 0 },
+      melodic: false,
+    };
   }
 
   /**
@@ -864,31 +983,14 @@ export class JamController {
       const tonal = median(this.presenceLog.map((x) => x.tonal));
       const rms = median(this.presenceLog.map((x) => x.rms));
       const style = this.settings.style === 'auto' ? this.detected ?? 'pop' : this.settings.style;
-      this.enterPlay(
-        {
-          bpm,
-          period: p,
-          // The first tap is "1".
-          downbeatTime: a,
-          beatsPerBar: STYLES[style].beatsPerBar,
-          feel: { subdivision: 'eighth', swing: 0, offbeat: false, percussive: false, density: 2 },
-          style,
-          confidence: 1,
-          elapsed: 0,
-          forced: false,
-          guitarRms: rms > 0.002 ? rms : 0,
-          guitarTonal: tonal > 1e-5 ? tonal : 0,
-          onsetCount: 0,
-          barScores: { s3: 0, s4: 0 },
-          melodic: false,
-        },
-        true,
-      );
+      // The first tap is "1".
+      this.enterPlay(this.manualLock(style, p, a, rms > 0.002 ? rms : 0, tonal > 1e-5 ? tonal : 0), true);
       this.taps = [];
       return `${Math.round(bpm)} BPM`;
     }
     this.clock?.align(a + (n - 1) * p, p);
     this.follower = new TempoFollower(p);
+    this.loss?.reset();
     this.emitInfo();
     return `${Math.round(bpm)} BPM`;
   }

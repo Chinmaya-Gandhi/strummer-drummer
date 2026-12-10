@@ -7,12 +7,16 @@
 //     ending, stops, and checks the drum track's timing against the guitar.
 //  3. A hummed tune that stops after a while, phone screen: the drums find
 //     its tempo, then show the red line and end the song when it stops.
+//  4. The home screen's extras, phone screen: the icons, the support sheet,
+//     the settings' links, and a saved favourite started as a drum machine.
+// The first also checks the mic bar and Chorus while playing, then trims the
+// recording, undoes that, and saves the groove as a favourite.
 //
 //   node scripts/e2e.mjs [url]     (default: the live site)
-//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum)
+//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum, extras)
 //   E2E_DEBUG=1 node scripts/e2e.mjs [url]       (prints the app's timing log: locks, the first "1", tempo corrections)
 import { chromium } from 'playwright-core';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PATTERNS, renderStrums } from './lib/guitar.mjs';
 import { renderMelody } from './lib/melody.mjs';
@@ -122,12 +126,8 @@ async function begin(browser, { name, viewport, settings, cancelFirst = false, e
   return { ctx, page, errors, t0 };
 }
 
-/** Waits for the review screen and collects the recordings. */
-async function review(name, { ctx, page, errors, t0 }) {
-  await page.waitForSelector('body[data-state="review"]', { timeout: 30000 });
-  const savedSec = (Date.now() - t0) / 1000;
-  await page.waitForTimeout(1000);
-  await page.screenshot({ path: `${out}/${name}-9-review.png`, fullPage: true });
+/** The recordings on the review screen: their names, bytes, and how long each plays. */
+async function collect(page) {
   const files = await page.evaluate(async () => {
     const links = [...document.querySelectorAll('#tracks a[download]')];
     return Promise.all(
@@ -151,10 +151,65 @@ async function review(name, { ctx, page, errors, t0 }) {
       ),
     ),
   );
-  for (const f of files) writeFileSync(`${out}/${f.name}`, Buffer.from(f.b64, 'base64'));
+  return { files: files.map((f) => ({ name: f.name, bytes: Buffer.from(f.b64, 'base64') })), durations };
+}
+
+/** Waits for the review screen and collects the recordings; `then` gets the page before it closes. */
+async function review(name, { ctx, page, errors, t0 }, then) {
+  await page.waitForSelector('body[data-state="review"]', { timeout: 30000 });
+  const savedSec = (Date.now() - t0) / 1000;
+  await page.waitForTimeout(1000);
+  await page.screenshot({ path: `${out}/${name}-9-review.png`, fullPage: true });
+  const r = await collect(page);
+  for (const f of r.files) writeFileSync(`${out}/${f.name}`, f.bytes);
+  if (then) await then(page, r);
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
   await ctx.close();
-  return { files: files.map((f) => ({ name: f.name, bytes: Buffer.from(f.b64, 'base64') })), durations, jamSec: savedSec };
+  return { ...r, jamSec: savedSec };
+}
+
+/** Trims the recording to its middle half and back, then saves the groove and finds it on the home screen. */
+async function trimAndSave(name, page, full) {
+  await page.waitForTimeout(500);
+  const inked = await page.$eval('#trim-canvas', (c) => {
+    const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+    return n / (c.width * c.height);
+  });
+  check(inked > 0.05, `the waveform is drawn (${(inked * 100).toFixed(0)}% inked)`);
+  const set = (sel, v) =>
+    page.$eval(
+      sel,
+      (el, v) => {
+        el.value = String(v);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+      v,
+    );
+  await set('#trim-start', 250);
+  await set('#trim-end', 750);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${out}/${name}-10-trimmed.png`, fullPage: true });
+  const t = await collect(page);
+  const meta = await page.textContent('#review-meta');
+  const ratio = (t.files[0]?.bytes.length ?? 0) / full.files[0].bytes.length;
+  check(meta.includes('trimmed'), `the review says it is trimmed (${meta})`);
+  check(ratio > 0.42 && ratio < 0.58, `the trimmed file is half the size (${(ratio * 100).toFixed(0)}%)`);
+  check(Math.abs(t.durations[0] - full.durations[0] / 2) < 0.6, `and plays half as long (${t.durations[0]?.toFixed(1)} of ${full.durations[0]?.toFixed(1)} s)`);
+  if (t.files[0]) writeFileSync(`${out}/trimmed-${t.files[0].name}`, t.files[0].bytes);
+  await page.click('#btn-trim-reset');
+  await page.waitForTimeout(400);
+  const back = await collect(page);
+  check(back.files[0]?.bytes.length === full.files[0].bytes.length, 'Undo brings the whole recording back');
+  // Save the groove: it waits on the home screen.
+  check(await page.isVisible('#btn-fav'), 'the review offers Save as favourite');
+  await page.click('#btn-fav');
+  check(await page.$eval('#btn-fav', (b) => b.disabled && b.classList.contains('saved')), 'it is saved as a favourite');
+  await page.click('#btn-new');
+  check(await waitFor(page, '#favs .fav-go', 3000), 'the favourite is on the home screen');
+  console.log(`       favourite: ${(await page.textContent('#favs .fav-go'))?.trim()}`);
 }
 
 /** Holds a button down with the mouse for `ms`. */
@@ -205,6 +260,23 @@ async function phoneJam(browser) {
   const room = await roomOf(page);
   check(room.ctlOver <= 1, `the controls fit without scrolling (${room.ctlOver} px over)`);
   check(room.padH >= 80, `the drum grid has room (${room.padH} px tall)`);
+
+  // The mic bar moves with the guitar, and marks where quiet starts.
+  const levels = [];
+  for (let i = 0; i < 8; i++) {
+    levels.push(await page.$eval('#mic-fill', (el) => Number(/scaleX\(([\d.]+)\)/.exec(el.style.transform)?.[1] ?? -1)));
+    await page.waitForTimeout(150);
+  }
+  check(Math.max(...levels) > 0.3 && new Set(levels).size > 2, `the mic bar moves (${levels.map((v) => v.toFixed(2)).join(' ')})`);
+  check(await page.isVisible('#mic-quiet'), 'the mic bar marks where quiet starts');
+  // Chorus: on, then back to the verse.
+  await page.click('#btn-chorus');
+  check((await page.getAttribute('#btn-chorus', 'aria-pressed')) === 'true', 'Chorus is on');
+  check(await waitFor(page, '#now-playing:has-text("chorus")', 3000), 'the now-playing line says chorus');
+  await page.waitForTimeout(2500);
+  await page.screenshot({ path: `${out}/${name}-5b-chorus.png` });
+  await page.click('#btn-chorus');
+  check((await page.getAttribute('#btn-chorus', 'aria-pressed')) === 'false', 'and back to the verse');
 
   // Hold +: one BPM at a time, then in tens.
   const before = await bpmNow(page);
@@ -267,7 +339,7 @@ async function phoneJam(browser) {
   check(await waitFor(page, 'body[data-state="saving"], body[data-state="review"]', 20000), 'the song ends by itself');
   const endSec = (Date.now() - te) / 1000;
   check(endSec > 2 * bar && endSec < 3 * bar + 2.2 + 1.5, `it stopped ${endSec.toFixed(1)} s after End (2 to 3 bars of ${bar.toFixed(1)} s, then 2.2 s to ring)`);
-  const r = await review(name, j);
+  const r = await review(name, j, (p, full) => trimAndSave(name, p, full));
   check(r.files.length === 1 && r.files[0].name.endsWith('.mp3'), `one MP3 file (${r.files.map((f) => f.name).join(', ')})`);
   check(r.files[0]?.bytes.length > 50000, `MP3 has audio (${Math.round((r.files[0]?.bytes.length ?? 0) / 1024)} KB)`);
   // The count-in (about 3 s) and the pause (about 4.5 s with the count back in) are left out.
@@ -409,11 +481,74 @@ function attacks(x, sr) {
   return res.map((k) => (k * h) / sr);
 }
 
+/** The home screen's extras, and a saved favourite started as a drum machine. */
+async function extras(browser) {
+  const name = 'phone-extras';
+  console.log(`\n== ${name} (390x844, one saved favourite)`);
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, acceptDownloads: true });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  const fav = { style: 'rock', instrument: 'kit', bpm: 120, energy: 'auto' };
+  await page.addInitScript((s) => localStorage.setItem('strummer-drummer:settings:v1', JSON.stringify(s)), { favourites: [fav] });
+  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.screenshot({ path: `${out}/${name}-1-home.png`, fullPage: true });
+
+  // Three small icons top right, and no footer.
+  const icons = await page.$eval('#btn-support, #btn-help, #btn-settings', (els) =>
+    els.map((e) => e.getBoundingClientRect()).map((b) => ({ top: b.top, right: b.right, w: b.width })),
+  );
+  check(icons.length === 3 && icons.every((b) => b.top < 80 && b.right > 390 - 170 && b.w > 0 && b.w <= 48), `support, help and settings sit top right (at ${icons.map((b) => Math.round(b.right)).join(', ')} px)`);
+  check(!(await page.evaluate(() => document.body.innerText.includes('Free & open source'))), 'no footer on the home screen');
+  await page.click('#btn-settings');
+  const about = await page.$eval('#settings .about a', (as) => as.map((a) => a.textContent.trim()));
+  check(about.includes('Code') && about.includes('Credits'), `Settings links to the code and the credits (${about.join(', ')})`);
+  await page.keyboard.press('Escape');
+
+  // Buy me a beer: the QR code, Save QR image, and the UPI details to copy.
+  await page.click('#btn-support');
+  check(await waitFor(page, '#support[open]', 2000), 'the beer icon opens the support sheet');
+  await page.waitForTimeout(400);
+  const qr = await page.$eval('#upi-qr', (svg) => {
+    const b = svg.getBoundingClientRect();
+    return { w: b.width, h: b.height, modules: (svg.querySelector('path')?.getAttribute('d') ?? '').split('M').length - 1 };
+  });
+  check(qr.modules > 300 && qr.w >= 160 && Math.abs(qr.w - qr.h) < 2, `the QR code is drawn (${Math.round(qr.w)} px, ${qr.modules} modules)`);
+  const codes = await page.$eval('#support code', (cs) => cs.map((c) => c.textContent.trim()));
+  check(codes.length === 2 && codes[0].includes('@') && /^\d{10}$/.test(codes[1]), 'the UPI ID and mobile number are there to copy');
+  const dl = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('#btn-save-qr')]).then(([d]) => d, () => null);
+  const png = dl ? readFileSync(await dl.path()) : null;
+  check(!!png && png.length > 1000 && png[1] === 0x50, `Save QR image downloads a PNG (${dl?.suggestedFilename() ?? 'nothing'})`);
+  await page.screenshot({ path: `${out}/${name}-2-support.png` });
+  await page.keyboard.press('Escape');
+
+  // The favourite starts the drum machine, which keeps its tempo whatever it hears.
+  check(await page.isVisible('#btn-machine'), 'the drum machine is on the home screen');
+  const chip = (await page.textContent('#favs .fav-go')) ?? '';
+  check(chip.includes('Rock') && chip.includes('120'), `the saved favourite is there (${chip.trim()})`);
+  const t0 = Date.now();
+  await page.click('#favs .fav-go');
+  check(await waitFor(page, 'body[data-state="playing"]', 9000), `the favourite starts the drum machine (${((Date.now() - t0) / 1000).toFixed(1)} s)`);
+  await page.waitForTimeout(6000);
+  const now = await page.textContent('#now-playing');
+  check((await bpmNow(page)) === 120, `it keeps 120 BPM with the guitar at ${BPM}`);
+  check(now.includes('drum machine') && now.includes('Rock'), `now playing: ${now}`);
+  check(!(await page.isVisible('#btn-support')), 'the beer icon is out of the way while jamming');
+  await page.screenshot({ path: `${out}/${name}-3-machine.png` });
+  check((await page.getAttribute('body', 'data-state')) === 'playing', 'the drum machine plays on');
+  await page.click('#btn-stop');
+  check(await waitFor(page, 'body[data-state="review"]', 15000), 'Stop ends it');
+  check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+  await ctx.close();
+}
+
 const only = process.env.E2E_ONLY ?? '';
 const guitarBrowser = await launch(guitarWav);
 try {
   if (!only || only.includes('phone')) await phoneJam(guitarBrowser);
   if (!only || only.includes('laptop')) await laptopJam(guitarBrowser);
+  if (!only || only.includes('extras')) await extras(guitarBrowser);
 } finally {
   await guitarBrowser.close();
 }
