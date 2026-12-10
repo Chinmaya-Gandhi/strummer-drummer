@@ -10,9 +10,9 @@
 //  4. The home screen's extras, phone screen: the icons, the support sheet,
 //     the settings' links, and a saved favourite started as a drum machine.
 //  5. Strums that stop, phone screen, with the app's own sound played back into
-//     the microphone 140 ms late (?echo=140, as from a phone's speaker): it
-//     finds its echo, ends the song when the strumming stops all the same, and
-//     leaves the drums out of your track.
+//     the microphone 140 ms late and louder than the guitar (?echo=140,6, as
+//     from a phone's speaker): it finds its echo, ends the song when the
+//     strumming stops all the same, and leaves the drums out of your track.
 // The first also checks the mic bar and Chorus while playing, then trims the
 // recording, undoes that, and saves the groove as a favourite.
 //
@@ -442,10 +442,10 @@ async function humJam(browser) {
   await review(name, j);
 }
 
-/** Jam 5: the app's own drums in the microphone (played back 140 ms late); when the strumming stops, the song ends all the same. */
+/** Jam 5: the app's own drums in the microphone (played back 140 ms late, 2 dB over the guitar); when the strumming stops, the song ends all the same. */
 async function echoJam(browser) {
   const name = 'phone-echo';
-  const j = await begin(browser, { name, viewport: { width: 390, height: 844 }, settings: { format: 'wav', tracks: 'stems' }, expectBpm: BPM, query: 'echo=140&debug' });
+  const j = await begin(browser, { name, viewport: { width: 390, height: 844 }, settings: { format: 'wav', tracks: 'stems' }, expectBpm: BPM, query: 'echo=140,6&debug' });
   const { page, t0, logs } = j;
   const echo = logs.map((l) => /^\[sd\] echo (\{.*\})$/.exec(l)).filter(Boolean).map((m) => JSON.parse(m[1]));
   check(echo.length > 0 && Math.abs(echo[0].delayMs - 140) < 1, `it finds its own sound in the microphone, ${echo[0]?.delayMs} ms late (played back at 140)`);
@@ -481,7 +481,7 @@ async function echoJam(browser) {
   const D = readWav(drm.bytes);
   const sr = G.sampleRate;
   const g = G.channels[0];
-  const d = D.channels[0].map((v, i) => 0.5 * (v + D.channels[1][i]));
+  const d = D.channels[0];
   const rms = (x, a, b) => {
     const i0 = Math.max(0, Math.round(a * sr));
     const i1 = Math.min(x.length, Math.round(b * sr));
@@ -494,12 +494,9 @@ async function echoJam(browser) {
   const hits = attacks(d, sr).filter((t) => t > end + 1);
   check(hits.length >= 4, `the drums play on after the strumming (${hits.length} hits)`);
   const last = hits[hits.length - 1] ?? end + 2;
-  const db = (p, q) => 20 * Math.log10(p / q);
-  const left = rms(g, end + 1, last);
-  const out1 = db(left, rms(d, end + 1, last));
-  const over = db(rms(g, end - 8, end - 0.5), left);
-  check(out1 < -15, `your track leaves the drums out: what's left of them is ${out1.toFixed(1)} dB under the drum track`);
-  console.log(`       and the strumming stood ${over.toFixed(1)} dB over that`);
+  // Your track is brought to a set level, so it is measured against itself: what is left of the drums after the strumming, against the strumming.
+  const under = 20 * Math.log10(rms(g, end - 8, end - 0.5) / rms(g, end + 1, last));
+  check(under > 14, `your track leaves the drums out: what is left of them is ${under.toFixed(1)} dB under your playing (the microphone heard them about 2 dB over it)`);
 }
 
 /** Where the recording starts in the fake microphone's file (which loops), in seconds. */

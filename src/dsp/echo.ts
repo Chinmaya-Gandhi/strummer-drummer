@@ -18,8 +18,8 @@ const TAIL_SEC = 0.3;
 const MARGIN = 2;
 /** Of the predicted echo, the part assumed left in the recording after subtracting it. */
 const RESIDUAL = 0.25;
-/** The recording turns what is left of the echo down by this much at most (power). */
-const GAIN_FLOOR = 0.1;
+/** The recording turns what is left of the echo down by this much at most (power, -15 dB): a loud phone speaker distorts, and that part only turning down removes. */
+const GAIN_FLOOR = 0.03;
 /**
  * The listener's floor, over the predicted echo after the recording's gain:
  * what the cleaning may have left of the echo in that frame, with room to spare.
