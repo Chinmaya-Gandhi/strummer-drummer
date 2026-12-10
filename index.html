@@ -128,21 +128,22 @@
             <h1 id="home-title">Play, sing or hum.<br /><span class="grad">A drummer joins in.</span></h1>
             <p class="lede">
               Strum a guitar, sing, hum, or play piano or flute at a steady pace. In about five seconds a drummer finds your
-              tempo and style and plays along, on drum kit, bongos or cajón, with shaker and tambourine when the song lifts.
+              tempo and style and plays along on drum kit, bongos or cajón.
             </p>
             <div class="start-wrap">
               <button id="btn-start" class="start-btn" type="button">
                 <span class="start-ring" aria-hidden="true"></span>
+                <span class="start-label">Start</span>
                 <svg aria-hidden="true"><use href="#i-mic" /></svg>
-                <span class="start-label">Start jamming</span>
+                <span class="start-sub">jamming</span>
               </button>
+              <button id="btn-machine" class="machine-btn" type="button" title="Drums straight away at a set tempo, without listening first. Good for practice.">
+                <svg aria-hidden="true"><use href="#i-drum" /></svg>
+                <span>Drum machine</span>
+                <span class="machine-bpm"><span id="machine-bpm">100</span> BPM</span>
+              </button>
+              <div class="favs" id="favs" role="group" aria-label="Favourite grooves" hidden></div>
               <p class="start-note">Free. No sign-up. Your audio never leaves this device.</p>
-              <div class="quick-start">
-                <button id="btn-machine" class="pill machine-btn" type="button" title="Drums straight away at a set tempo, without listening first. Good for practice.">
-                  <svg aria-hidden="true"><use href="#i-drum" /></svg>Drum machine · <span id="machine-bpm">100</span> BPM
-                </button>
-                <div class="favs" id="favs" role="group" aria-label="Favourite grooves" hidden></div>
-              </div>
             </div>
           </div>
 
@@ -170,7 +171,7 @@
             <li><b>Pause</b> any time, or <b>End</b> with a big finish, then listen back and download your jam.</li>
           </ol>
           <p class="tip">
-            Tip: wired headphones give the cleanest recording. On speakers, keep the phone a metre or two from your instrument.
+            Tip: playing through the phone's speaker is fine: the app takes its own drums out of what the mic hears. Wired headphones still give the cleanest recording.
           </p>
         </section>
 
@@ -201,9 +202,9 @@
                 </div>
                 <div class="beats" id="beats" aria-hidden="true"></div>
                 <p class="now" id="now-playing" aria-live="polite"></p>
-                <div class="mic-meter" id="mic-meter" title="What the microphone hears. Left of the white mark counts as quiet, and then the red line starts.">
+                <div class="mic-meter" id="mic-meter" title="Bright: your playing, with the drums taken out. Faint: everything the microphone hears. Left of the white mark counts as quiet, and then the red line starts.">
                   <svg aria-hidden="true"><use href="#i-mic" /></svg>
-                  <div class="mic-track" aria-hidden="true"><i id="mic-fill"></i><b id="mic-quiet" hidden></b></div>
+                  <div class="mic-track" aria-hidden="true"><s id="mic-heard"></s><i id="mic-fill"></i><b id="mic-quiet" hidden></b></div>
                 </div>
                 <div class="stopline" id="stopline" aria-hidden="true"><i></i></div>
                 <div class="pad" id="groove-pad" title="Tap here on the beat to re-time the drums">
@@ -424,15 +425,20 @@
           <button class="icon-btn" value="close" aria-label="Close"><svg aria-hidden="true"><use href="#i-close" /></svg></button>
         </div>
         <p class="support-lede">Strummer Drummer is free, with no ads and no sign-up. If it kept your jam going, a beer keeps it going. Cheers!</p>
-        <div class="qr-box" data-upi="upi://pay?pa=chinmaya90@oksbi&amp;pn=Chinmaya%20Gandhi&amp;cu=INR">
-          <svg id="upi-qr" role="img" aria-label="UPI payment QR code"></svg>
+        <div class="support-body">
+          <div class="support-qr">
+            <div class="qr-box" data-upi="upi://pay?pa=chinmaya90@oksbi&amp;pn=Chinmaya%20Gandhi&amp;cu=INR">
+              <svg id="upi-qr" role="img" aria-label="UPI payment QR code"></svg>
+            </div>
+            <p class="qr-hint">Scan with any UPI app</p>
+          </div>
+          <div class="support-pay">
+            <div class="copy-row"><span class="copy-label">UPI ID</span><code class="selectable">chinmaya90@oksbi</code><button type="button" class="pill" data-copy="chinmaya90@oksbi">Copy</button></div>
+            <div class="copy-row"><span class="copy-label">Mobile</span><code class="selectable">8082757037</code><button type="button" class="pill" data-copy="8082757037">Copy</button></div>
+            <button id="btn-save-qr" class="pill save-qr" type="button"><svg aria-hidden="true"><use href="#i-download" /></svg>Save QR image</button>
+            <p class="support-tip">Paying from this phone? Save the QR, then pick it from your gallery in your UPI app's Scan.</p>
+          </div>
         </div>
-        <p class="small center">Scan with any UPI app</p>
-        <button id="btn-save-qr" class="pill block-center" type="button"><svg aria-hidden="true"><use href="#i-download" /></svg>Save QR image</button>
-        <p class="small">Paying from this phone? Save the QR, then in your UPI app tap Scan and pick it from your gallery. Or copy the UPI ID and pay it from the app.</p>
-        <div class="copy-row"><span class="copy-label">UPI ID</span><code class="selectable">chinmaya90@oksbi</code><button type="button" class="pill" data-copy="chinmaya90@oksbi">Copy</button></div>
-        <div class="copy-row"><span class="copy-label">Mobile</span><code class="selectable">8082757037</code><button type="button" class="pill" data-copy="8082757037">Copy</button></div>
-        <button class="primary block" value="close">Close</button>
       </form>
     </dialog>
 

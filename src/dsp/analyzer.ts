@@ -35,7 +35,10 @@ export interface LockResult {
 export type AnalyzerEvent =
   | { type: 'level'; time: number; rms: number; peak: number }
   | { type: 'onset'; onset: Onset }
-  | { type: 'presence'; time: number; tonal: number; rms: number; band: number }
+  /** rms: the player, with the app's own sound taken out; heard: everything the microphone hears. */
+  | { type: 'presence'; time: number; tonal: number; rms: number; band: number; heard: number }
+  /** The speaker-to-microphone delay was measured (seconds), from the drums coming back. */
+  | { type: 'echo'; time: number; delay: number; confidence: number }
   | { type: 'estimate'; time: number; bpm: number; confidence: number; elapsed: number; onsets: number }
   | { type: 'lock'; lock: LockResult };
 
@@ -63,6 +66,8 @@ export class Analyzer {
   readonly fx: FeatureExtractor;
   readonly fps: number;
   mode: AnalyzerMode = 'idle';
+  /** What the microphone hears before the app's own sound is taken out (set by the worker). */
+  heardRms: number | null = null;
   /** Onsets before this time are not heard (a count-in's last beep). */
   private heardFrom = -Infinity;
 
@@ -223,6 +228,7 @@ export class Analyzer {
           tonal: this.tonalRecent.reduce((a, b) => a + b, 0) / this.tonalRecent.length,
           rms: Math.sqrt(this.presenceRms / Math.max(1, this.presenceN)),
           band: Math.sqrt(this.presenceBand / Math.max(1, this.presenceN)),
+          heard: this.heardRms ?? Math.sqrt(this.presenceRms / Math.max(1, this.presenceN)),
         });
       }
       this.lastPresence = f.time;

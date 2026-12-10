@@ -124,13 +124,17 @@ export class AudioEngine {
       throw new MicError('unsupported', `Audio could not start: ${String((err as Error)?.message ?? err)}`);
     }
     const mic = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
+    // Debug (?echo=150 or ?echo=150,-6): the speaker fed back into the
+    // microphone, late and thin like a phone's, to test with a fake microphone.
+    const sim = /[?&]echo=(\d+(?:\.\d+)?)(?:,(-?\d+(?:\.\d+)?))?/.exec(location.search);
+    const simEcho = sim ? { delayMs: Number(sim[1]), gainDb: Number(sim[2] ?? 0) } : undefined;
     const tap = new AudioWorkletNode(ctx, 'tap-processor', {
-      numberOfInputs: 2,
+      numberOfInputs: 3,
       numberOfOutputs: 1,
       outputChannelCount: [1],
       channelCount: 2,
       channelCountMode: 'explicit',
-      processorOptions: { blockFrames: 512 },
+      processorOptions: { blockFrames: 512, simEcho },
     });
     // The tap makes no sound, but must be pulled by the destination to run everywhere.
     const silent = new GainNode(ctx, { gain: 0 });
@@ -141,11 +145,17 @@ export class AudioEngine {
     const vol = new GainNode(ctx, { gain: volume });
     const limiter = new DynamicsCompressorNode(ctx, { threshold: -3, knee: 1, ratio: 16, attack: 0.002, release: 0.15 });
     drumBus.connect(vol).connect(limiter).connect(ctx.destination);
+    // What the speaker plays, so that it can be taken out of what the microphone hears.
+    limiter.connect(tap, 0, 2);
 
+    // Worklet -> analysis (which cleans the microphone) -> recorder.
     const a = new MessageChannel();
     const r = new MessageChannel();
-    tap.port.postMessage({ type: 'ports', analysis: a.port1, recorder: r.port1 }, [a.port1, r.port1]);
-    this.analysis.postMessage({ type: 'init', sampleRate: ctx.sampleRate, port: a.port2 } satisfies AnalysisCommand, [a.port2]);
+    tap.port.postMessage({ type: 'port', analysis: a.port1 }, [a.port1]);
+    this.analysis.postMessage({ type: 'init', sampleRate: ctx.sampleRate, port: a.port2, recorder: r.port1 } satisfies AnalysisCommand, [
+      a.port2,
+      r.port1,
+    ]);
     this.encoder.postMessage({ type: 'port', port: r.port2 } satisfies EncoderCommand, [r.port2]);
 
     const track = stream.getAudioTracks()[0];
@@ -160,6 +170,12 @@ export class AudioEngine {
     this.nodes = [mic, tap, silent, drumBus, vol, limiter];
     this.scheduler = new Scheduler(ctx, this.bank, drumBus, this.timer);
     this.samplesReady = this.bank.load(ctx);
+    this.echoHint(this.estimateLatency());
+  }
+
+  /** The speaker-to-microphone delay in use (seconds): where to look for the drums coming back until it is measured. */
+  echoHint(sec: number): void {
+    this.analysis.postMessage({ type: 'echoHint', delay: sec } satisfies AnalysisCommand);
   }
 
   /** Releases the microphone and the audio context. */

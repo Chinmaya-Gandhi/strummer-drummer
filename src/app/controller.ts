@@ -75,8 +75,9 @@ export class JamController {
   private loss: BeatLossDetector | null = null;
   /** Onsets heard since the last bar line, while playing. */
   private barOnsets = 0;
-  /** The microphone's latest loudness while playing (see micMeter). */
+  /** The microphone's latest loudness while playing, without the drums coming back, and with them (see micMeter). */
   private micRms = 0;
+  private micHeard = 0;
   /** A drum machine: drums at a set tempo, with nothing listened for or followed. */
   machine = false;
   private detected: StyleId | null = null;
@@ -568,6 +569,9 @@ export class JamController {
         case 'estimate':
           if (this.state === 'listening') this.onEstimate(e.bpm);
           break;
+        case 'echo':
+          dbg('echo', { delayMs: r3(e.delay * 1000), conf: Math.round(e.confidence), rtMs: r3(this.rt * 1000) });
+          break;
         case 'lock':
           if (this.state === 'listening') this.enterPlay(e.lock, false);
           break;
@@ -575,6 +579,7 @@ export class JamController {
           if (this.go !== null && this.entry === null) this.watchEntry(e);
           if (this.state === 'playing') {
             this.micRms = e.rms;
+            this.micHeard = e.heard;
             this.presence?.push(e.time, e.tonal, e.rms);
           }
           else if (this.state === 'listening') {
@@ -601,6 +606,7 @@ export class JamController {
     const rt = this.rt;
     sched.rt = rt;
     this.engine.setRecordingDelay(rt);
+    this.engine.echoHint(rt);
     if (!this.committed) {
       this.committed = true;
       const first = this.firstOnset ?? lock.downbeatTime - lock.elapsed;
@@ -923,10 +929,14 @@ export class JamController {
     return this.drummer?.chorus ?? false;
   }
 
-  /** What the microphone hears while the drums play, and the loudness under which the player counts as quiet. */
-  micMeter(): { rms: number; quietRms: number | null; quiet: boolean } {
+  /**
+   * While the drums play: the player's loudness (the drums coming back from
+   * the speaker taken out), everything the microphone hears, and the loudness
+   * under which the player counts as quiet.
+   */
+  micMeter(): { rms: number; heard: number; quietRms: number | null; quiet: boolean } {
     const p = this.presence;
-    return { rms: this.micRms, quietRms: p ? p.quietRms : null, quiet: p ? p.since !== null : false };
+    return { rms: this.micRms, heard: this.micHeard, quietRms: p ? p.quietRms : null, quiet: p ? p.since !== null : false };
   }
 
   /** A lock made by hand (taps, or the drum machine): `down` is a "1" where the microphone hears it. */

@@ -44,6 +44,12 @@ export class FeatureExtractor {
   readonly hop: number;
   readonly fps: number;
   onFrame: (f: FeatureFrame) => void = () => {};
+  /**
+   * The app's own sound coming back from the speaker, predicted for the frame
+   * starting at a context frame (see EchoCanceller.floorAt). What lies under
+   * it is not heard as the player: it makes no onsets and no level.
+   */
+  echoFloor: ((start: number) => Float32Array | null) | null = null;
 
   private readonly ring: Float32Array;
   private readonly lowRing: Float32Array;
@@ -55,6 +61,9 @@ export class FeatureExtractor {
   private readonly fft: RealFFT;
   private readonly frameBuf: Float32Array;
   private readonly logHist: Float32Array[];
+  private readonly magHist: Float32Array[];
+  private readonly masked: Float32Array;
+  private readonly kLowHi: number;
   private histPos = 0;
   private framesDone = 0;
   private readonly maxRef: Float32Array;
@@ -96,6 +105,8 @@ export class FeatureExtractor {
     this.frameBuf = new Float32Array(this.frameSize);
     const bins = this.frameSize / 2 + 1;
     this.logHist = Array.from({ length: LAG + 1 }, () => new Float32Array(bins));
+    this.magHist = Array.from({ length: LAG + 1 }, () => new Float32Array(bins));
+    this.masked = new Float32Array(bins);
     this.maxRef = new Float32Array(bins);
     const hz = (f: number) => Math.round((f * this.frameSize) / sampleRate);
     this.kLo = Math.max(1, hz(40));
@@ -107,6 +118,7 @@ export class FeatureExtractor {
     this.kChHi = Math.min(bins - 1, hz(2100));
     this.kLev0 = Math.max(1, hz(80));
     this.kLev1 = Math.min(bins - 1, hz(4000));
+    this.kLowHi = Math.max(1, hz(180));
     // Twice the frame: about 43 ms, enough to tell a low voice's notes apart.
     this.pitch = new PitchTracker(sampleRate, this.frameSize * 2);
     this.pcOfBin = new Int8Array(bins).fill(-1);
@@ -133,6 +145,7 @@ export class FeatureExtractor {
     this.framesDone = 0;
     this.x1 = this.x2 = this.y1 = this.y2 = 0;
     for (const h of this.logHist) h.fill(0);
+    for (const h of this.magHist) h.fill(0);
   }
 
   push(x: Float32Array, startFrame: number): void {
@@ -166,11 +179,20 @@ export class FeatureExtractor {
     const scale = 4 / N;
     for (let k = 0; k < mag.length; k++) mag[k] *= scale;
 
+    // Under the echo's level, both this frame and the one it is compared with
+    // read as the echo: a drum hit coming back makes no flux, a strum above it does.
+    const fl = this.echoFloor ? this.echoFloor(this.baseFrame + start) : null;
+    this.magHist[this.histPos].set(mag);
     const cur = this.logHist[this.histPos];
-    for (let k = 0; k < mag.length; k++) cur[k] = Math.log1p(GAMMA * mag[k]);
-    const ref = this.logHist[(this.histPos + 1) % (LAG + 1)]; // frame t - LAG
+    if (fl) for (let k = 0; k < mag.length; k++) cur[k] = Math.log1p(GAMMA * Math.max(mag[k], fl[k]));
+    else for (let k = 0; k < mag.length; k++) cur[k] = Math.log1p(GAMMA * mag[k]);
+    const ref = this.magHist[(this.histPos + 1) % (LAG + 1)]; // frame t - LAG
     const maxRef = this.maxRef;
-    for (let k = 1; k < mag.length - 1; k++) maxRef[k] = Math.max(ref[k - 1], ref[k], ref[k + 1]);
+    for (let k = 1; k < mag.length - 1; k++) {
+      let m = Math.max(ref[k - 1], ref[k], ref[k + 1]);
+      if (fl && fl[k] > m) m = fl[k];
+      maxRef[k] = Math.log1p(GAMMA * m);
+    }
 
     let flux = 0;
     let high = 0;
@@ -196,8 +218,35 @@ export class FeatureExtractor {
       e += ring[p] * ring[p];
       le += lowRing[p];
     }
-    const rmsV = Math.sqrt(e / H);
-    const lowAmp = Math.sqrt(le / H);
+    // Levels count only what stands above the echo.
+    let src = mag;
+    let keep = 1;
+    let keepLow = 1;
+    if (fl) {
+      const mm = this.masked;
+      let all = 0;
+      let kept = 0;
+      let allLow = 0;
+      let keptLow = 0;
+      for (let k = 0; k < mag.length; k++) {
+        const p = mag[k] * mag[k];
+        const q = Math.max(0, p - fl[k] * fl[k]);
+        mm[k] = Math.sqrt(q);
+        if (k >= this.kLo && k <= this.kHi) {
+          all += p;
+          kept += q;
+        }
+        if (k >= 1 && k <= this.kLowHi) {
+          allLow += p;
+          keptLow += q;
+        }
+      }
+      src = mm;
+      if (all > 0) keep = Math.sqrt(kept / all);
+      if (allLow > 0) keepLow = Math.sqrt(keptLow / allLow);
+    }
+    const rmsV = Math.sqrt(e / H) * keep;
+    const lowAmp = Math.sqrt(le / H) * keepLow;
     const lowPrev = this.lowHist[0];
     this.lowHist.shift();
     this.lowHist.push(lowAmp);
@@ -207,9 +256,9 @@ export class FeatureExtractor {
     let tonal = 0;
     let band = 0;
     for (let k = this.kTonLo; k <= this.kTonHi; k++) {
-      const m = mag[k];
+      const m = src[k];
       band += m * m;
-      if (m > 0.0005 && m > mag[k - 1] && m >= mag[k + 1] && m > 4 * Math.max(mag[k - 3], mag[k + 3])) tonal += m;
+      if (m > 0.0005 && m > src[k - 1] && m >= src[k + 1] && m > 4 * Math.max(src[k - 3], src[k + 3])) tonal += m;
     }
     band = Math.sqrt(band);
 
@@ -217,14 +266,14 @@ export class FeatureExtractor {
     chroma.fill(0);
     let csum = 0;
     for (let k = this.kChLo; k <= this.kChHi; k++) {
-      const v = mag[k] * mag[k];
+      const v = src[k] * src[k];
       chroma[this.pcOfBin[k]] += v;
       csum += v;
     }
     if (csum > 1e-9) for (let i = 0; i < 12; i++) chroma[i] /= csum;
 
     let lev = 0;
-    for (let k = this.kLev0; k <= this.kLev1; k++) lev += mag[k] * mag[k];
+    for (let k = this.kLev0; k <= this.kLev1; k++) lev += src[k] * src[k];
     const level = 10 * Math.log10(lev + 1e-12);
 
     // Pitch every other frame, from the 2N samples ending where this frame ends.

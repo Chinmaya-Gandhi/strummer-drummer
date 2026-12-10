@@ -473,7 +473,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .start-wrap {
-  margin: 30px 0 26px;
+  margin: 28px 0 22px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -491,7 +491,8 @@ input[type='range']::-moz-range-thumb {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 2px;
+  margin-bottom: 8px;
   box-shadow:
     0 18px 50px rgba(255, 79, 109, 0.35),
     inset 0 -6px 18px rgba(0, 0, 0, 0.12),
@@ -508,13 +509,16 @@ input[type='range']::-moz-range-thumb {
 }
 
 .start-btn svg {
-  width: 46px;
-  height: 46px;
+  width: 74px;
+  height: 74px;
+  margin: 2px 0 0;
 }
 
-.start-label {
-  font-weight: 800;
-  font-size: 1.05rem;
+.start-label,
+.start-sub {
+  font-weight: 820;
+  font-size: 1.22rem;
+  line-height: 1.05;
   letter-spacing: -0.01em;
 }
 
@@ -544,7 +548,7 @@ input[type='range']::-moz-range-thumb {
 }
 
 .start-note {
-  margin: 0;
+  margin: 4px 0 0;
   color: var(--muted);
   font-size: 0.88rem;
 }
@@ -564,15 +568,17 @@ input[type='range']::-moz-range-thumb {
 
 .how li {
   counter-increment: how;
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
+  position: relative;
+  min-height: 26px;
+  padding: 2px 0 0 40px;
   color: var(--muted);
 }
 
 .how li::before {
   content: counter(how);
-  flex: none;
+  position: absolute;
+  left: 0;
+  top: 0;
   width: 26px;
   height: 26px;
   display: grid;
@@ -583,7 +589,6 @@ input[type='range']::-moz-range-thumb {
   color: var(--amber);
   font-weight: 750;
   font-size: 0.85rem;
-  transform: translateY(5px);
 }
 
 .how b {
@@ -1476,7 +1481,7 @@ body[data-screen='jam'] .toast {
 
 /* ---------- Saving ---------- */
 
-.center {
+#screen-saving {
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1752,17 +1757,41 @@ body[data-screen='jam'] #btn-support {
   text-decoration: none;
 }
 
-.quick-start {
-  display: flex;
-  flex-direction: column;
+.machine-btn {
+  display: inline-flex;
   align-items: center;
   gap: 10px;
-  margin-top: 14px;
+  padding: 13px 22px 13px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(135deg, #ffe0b0, #ffc4cc);
+  color: #2b1218;
+  font-weight: 780;
+  font-size: 1rem;
+  box-shadow: 0 10px 28px rgba(255, 120, 100, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  transition: transform 0.12s, box-shadow 0.15s;
+}
+
+.machine-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 32px rgba(255, 120, 100, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+.machine-btn:active {
+  transform: scale(0.97);
 }
 
 .machine-btn svg {
-  width: 18px;
-  height: 18px;
+  width: 21px;
+  height: 21px;
+}
+
+.machine-bpm {
+  padding-left: 10px;
+  border-left: 1px solid rgba(43, 18, 24, 0.22);
+  font-weight: 650;
+  color: rgba(43, 18, 24, 0.72);
+  font-variant-numeric: tabular-nums;
 }
 
 .favs {
@@ -1874,6 +1903,15 @@ body[data-screen='jam'] #btn-support {
   height: 6px;
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.07);
+}
+
+.mic-track s {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: rgba(255, 255, 255, 0.16);
+  transform-origin: left center;
+  transform: scaleX(0);
 }
 
 .mic-track i {
@@ -2071,18 +2109,38 @@ body[data-screen='jam'] #btn-support {
 
 /* ---------- Support sheet ---------- */
 
+/* Fits the screen: the QR shrinks with the height there is. */
+#support {
+  max-width: 420px;
+}
+
 .support-lede {
-  margin: 8px 0 14px;
+  margin: 6px 0 14px;
   color: var(--muted);
+  font-size: 0.93rem;
+}
+
+.support-body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+
+.support-qr {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
 }
 
 .qr-box {
-  width: min(240px, 66vw);
+  width: clamp(150px, min(62vw, 29dvh), 230px);
   aspect-ratio: 1;
-  margin: 0 auto 6px;
-  padding: 10px;
-  border-radius: 18px;
+  padding: 9px;
+  border-radius: 16px;
   background: #fff;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
 }
 
 .qr-box svg {
@@ -2091,29 +2149,34 @@ body[data-screen='jam'] #btn-support {
   height: 100%;
 }
 
-.center {
-  text-align: center;
+.qr-hint {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.82rem;
 }
 
-.block-center {
+.support-pay {
+  width: 100%;
   display: flex;
-  margin: 10px auto 12px;
+  flex-direction: column;
+  gap: 8px;
 }
 
 .copy-row {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-top: 8px;
-  padding: 8px 8px 8px 14px;
+  padding: 6px 6px 6px 14px;
   border-radius: 14px;
   border: 1px solid var(--line);
   background: rgba(0, 0, 0, 0.25);
 }
 
 .copy-label {
+  flex: none;
+  width: 4.6em;
   color: var(--amber);
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -2121,12 +2184,25 @@ body[data-screen='jam'] #btn-support {
 
 .copy-row code {
   flex: 1;
-  font-size: 1rem;
+  min-width: 0;
+  font-size: 0.98rem;
   overflow-wrap: anywhere;
 }
 
 .copy-row .pill {
   padding: 7px 14px;
+}
+
+.save-qr {
+  align-self: center;
+  margin-top: 4px;
+}
+
+.support-tip {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.8rem;
+  text-align: center;
 }
 
 .selectable {
@@ -2135,6 +2211,64 @@ body[data-screen='jam'] #btn-support {
   -webkit-touch-callout: default;
 }
 
-.support .primary.block {
-  margin-top: 16px;
+/* Wide screens: the QR beside the details. */
+@media (min-width: 640px) and (min-height: 480px) {
+  #support {
+    max-width: 640px;
+  }
+
+  .support-body {
+    flex-direction: row;
+    align-items: center;
+    gap: 24px;
+  }
+
+  .qr-box {
+    width: clamp(170px, 34dvh, 230px);
+  }
+
+  .support-pay {
+    flex: 1;
+  }
+
+  .save-qr {
+    align-self: flex-start;
+  }
+
+  .support-tip {
+    text-align: left;
+  }
+}
+
+
+/* ---------- Small phones ---------- */
+
+.brand-name {
+  white-space: nowrap;
+}
+
+@media (max-width: 380px) {
+  .brand {
+    gap: 8px;
+    font-size: 1rem;
+  }
+
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .seg button {
+    padding: 7px 10px;
+  }
+
+  .start-btn {
+    width: 176px;
+    height: 176px;
+  }
+
+  .start-btn svg {
+    width: 68px;
+    height: 68px;
+  }
 }

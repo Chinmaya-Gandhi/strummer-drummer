@@ -9,11 +9,15 @@
 //     its tempo, then show the red line and end the song when it stops.
 //  4. The home screen's extras, phone screen: the icons, the support sheet,
 //     the settings' links, and a saved favourite started as a drum machine.
+//  5. Strums that stop, phone screen, with the app's own sound played back into
+//     the microphone 140 ms late (?echo=140, as from a phone's speaker): it
+//     finds its echo, ends the song when the strumming stops all the same, and
+//     leaves the drums out of your track.
 // The first also checks the mic bar and Chorus while playing, then trims the
 // recording, undoes that, and saves the groove as a favourite.
 //
 //   node scripts/e2e.mjs [url]     (default: the live site)
-//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum, extras)
+//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum, extras, echo)
 //   E2E_DEBUG=1 node scripts/e2e.mjs [url]       (prints the app's timing log: locks, the first "1", tempo corrections)
 import { chromium } from 'playwright-core';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -43,6 +47,16 @@ humAudio.set(hum.audio);
 const humWav = resolve(out, 'fake-mic-hum.wav');
 writeFileSync(humWav, writeWav16([humAudio], 48000));
 
+// Strums that stop after 12 bars, a hand on the strings, then quiet.
+const ECHO_BARS = 12;
+const ECHO_END = 3.7 + (ECHO_BARS * 4 * 60) / BPM;
+const echoGtr = renderStrums({ bpm: BPM, bars: ECHO_BARS, pattern: PATTERNS.folk, sampleRate: 48000, startDelay: 3.7, level: 0.3, seed: 5 });
+const echoAudio = new Float32Array(Math.round((ECHO_END + 30) * 48000));
+echoAudio.set(echoGtr.audio.subarray(0, echoAudio.length));
+for (let i = Math.round(ECHO_END * 48000), k = 0; i < echoAudio.length; i++, k++) echoAudio[i] *= Math.max(0, 1 - k / 12000);
+const echoWav = resolve(out, 'fake-mic-echo.wav');
+writeFileSync(echoWav, writeWav16([echoAudio], 48000));
+
 async function launch(wav) {
   const args = [
     '--use-fake-ui-for-media-stream',
@@ -68,18 +82,22 @@ const check = (ok, what) => {
 const waitFor = (page, sel, timeout) => page.waitForSelector(sel, { timeout }).then(() => true, () => false);
 
 /** Opens the app and starts a jam: through the count-in, to the lock. */
-async function begin(browser, { name, viewport, settings, cancelFirst = false, expectBpm, bpmTol = 1.5 }) {
+async function begin(browser, { name, viewport, settings, cancelFirst = false, expectBpm, bpmTol = 1.5, query = '' }) {
   console.log(`\n== ${name} (${viewport.width}x${viewport.height}, ${settings.format ?? 'mp3'} ${settings.tracks ?? 'mix'})`);
   const ctx = await browser.newContext({ viewport, deviceScaleFactor: 2 });
   const page = await ctx.newPage();
   const errors = [];
+  const logs = [];
   page.on('pageerror', (e) => errors.push(e.message));
   page.on('console', (m) => {
     if (m.type() === 'error') errors.push(m.text());
-    else if (DEBUG && m.text().startsWith('[sd]')) console.log('       ' + m.text());
+    else if (m.text().startsWith('[sd]')) {
+      logs.push(m.text());
+      if (DEBUG) console.log('       ' + m.text());
+    }
   });
   await page.addInitScript((s) => localStorage.setItem('strummer-drummer:settings:v1', JSON.stringify(s)), settings);
-  await page.goto(url, { waitUntil: 'networkidle' });
+  await page.goto(query ? url + (url.includes('?') ? '&' : '?') + query : url, { waitUntil: 'networkidle' });
   await page.screenshot({ path: `${out}/${name}-1-home.png`, fullPage: true });
   const homeWide = await page.evaluate(() => document.scrollingElement.scrollWidth - innerWidth);
   check(homeWide <= 1, `the home screen is no wider than the screen (${homeWide} px over)`);
@@ -123,7 +141,7 @@ async function begin(browser, { name, viewport, settings, cancelFirst = false, e
   check(Math.abs(bpm - expectBpm) <= bpmTol, `tempo ${bpm} BPM (expected ${expectBpm} ± ${bpmTol})`);
   check(lockSec < 9, `locked ${lockSec.toFixed(1)} s after the count-in`);
   console.log(`       playing: ${now}`);
-  return { ctx, page, errors, t0 };
+  return { ctx, page, errors, t0, logs };
 }
 
 /** The recordings on the review screen: their names, bytes, and how long each plays. */
@@ -424,6 +442,66 @@ async function humJam(browser) {
   await review(name, j);
 }
 
+/** Jam 5: the app's own drums in the microphone (played back 140 ms late); when the strumming stops, the song ends all the same. */
+async function echoJam(browser) {
+  const name = 'phone-echo';
+  const j = await begin(browser, { name, viewport: { width: 390, height: 844 }, settings: { format: 'wav', tracks: 'stems' }, expectBpm: BPM, query: 'echo=140&debug' });
+  const { page, t0, logs } = j;
+  const echo = logs.map((l) => /^\[sd\] echo (\{.*\})$/.exec(l)).filter(Boolean).map((m) => JSON.parse(m[1]));
+  check(echo.length > 0 && Math.abs(echo[0].delayMs - 140) < 1, `it finds its own sound in the microphone, ${echo[0]?.delayMs} ms late (played back at 140)`);
+  await page.evaluate(() => {
+    const el = document.querySelector('#stopline');
+    window.__lines = [];
+    new MutationObserver(() => el.classList.contains('on') && window.__lines.push(Date.now())).observe(el, { attributes: true, attributeFilter: ['class'] });
+  });
+  const untilQuiet = ECHO_END * 1000 - (Date.now() - t0);
+  check(untilQuiet > 8000, `the drums were in ${(untilQuiet / 1000).toFixed(1)} s before the strumming stops`);
+  await page.waitForTimeout(untilQuiet - 5000);
+  await page.screenshot({ path: `${out}/${name}-5-playing.png` });
+  const early = await page.evaluate(() => window.__lines.length);
+  check(early === 0 && (await page.getAttribute('body', 'data-state')) === 'playing', 'no red line while the strumming goes on');
+  check(await waitFor(page, '#stopline.on', 5000 + 8000), 'the red line shows when the strumming stops, with the drums still in the microphone');
+  const tLine = Date.now();
+  check(tLine - t0 > ECHO_END * 1000, `not before then (${((tLine - t0) / 1000 - ECHO_END).toFixed(1)} s after it)`);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: `${out}/${name}-6-red-line.png` });
+  check(await waitFor(page, 'body[data-state="listening"]', 12000), 'the drums end the song and listen again');
+  const endSec = (Date.now() - tLine) / 1000;
+  check(endSec > 1 && endSec < 9, `${endSec.toFixed(1)} s from the red line to the end`);
+  await page.waitForTimeout(3000);
+  await page.screenshot({ path: `${out}/${name}-7-listening.png` });
+  const title = await page.textContent('#listen-title');
+  check((await page.getAttribute('body', 'data-state')) === 'listening', `and keeps listening in the quiet ("${title}")`);
+  await page.click('#btn-stop');
+  const r = await review(name, j);
+  const you = r.files.find((f) => f.name.endsWith('-you.wav'));
+  const drm = r.files.find((f) => f.name.endsWith('-drums.wav'));
+  if (!you || !drm) return check(false, `two stems to check (${r.files.map((f) => f.name).join(', ')})`);
+  const G = readWav(you.bytes);
+  const D = readWav(drm.bytes);
+  const sr = G.sampleRate;
+  const g = G.channels[0];
+  const d = D.channels[0].map((v, i) => 0.5 * (v + D.channels[1][i]));
+  const rms = (x, a, b) => {
+    const i0 = Math.max(0, Math.round(a * sr));
+    const i1 = Math.min(x.length, Math.round(b * sr));
+    let p = 0;
+    for (let i = i0; i < i1; i++) p += x[i] * x[i];
+    return Math.sqrt(p / Math.max(1, i1 - i0));
+  };
+  // Where the strumming stops in the recording; the drums play on from there to the end of the song.
+  const end = ECHO_END - startInSource(g, echoAudio, sr);
+  const hits = attacks(d, sr).filter((t) => t > end + 1);
+  check(hits.length >= 4, `the drums play on after the strumming (${hits.length} hits)`);
+  const last = hits[hits.length - 1] ?? end + 2;
+  const db = (p, q) => 20 * Math.log10(p / q);
+  const left = rms(g, end + 1, last);
+  const out1 = db(left, rms(d, end + 1, last));
+  const over = db(rms(g, end - 8, end - 0.5), left);
+  check(out1 < -15, `your track leaves the drums out: what's left of them is ${out1.toFixed(1)} dB under the drum track`);
+  console.log(`       and the strumming stood ${over.toFixed(1)} dB over that`);
+}
+
 /** Where the recording starts in the fake microphone's file (which loops), in seconds. */
 function startInSource(rec, src, sr) {
   const hop = Math.round(sr * 0.005);
@@ -553,12 +631,13 @@ try {
 } finally {
   await guitarBrowser.close();
 }
-if (!only || only.includes('hum')) {
-  const humBrowser = await launch(humWav);
+for (const [key, wav, jam] of [['hum', humWav, humJam], ['echo', echoWav, echoJam]]) {
+  if (only && !only.includes(key)) continue;
+  const b = await launch(wav);
   try {
-    await humJam(humBrowser);
+    await jam(b);
   } finally {
-    await humBrowser.close();
+    await b.close();
   }
 }
 

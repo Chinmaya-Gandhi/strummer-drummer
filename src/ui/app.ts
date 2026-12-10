@@ -417,6 +417,12 @@ export function startApp(jam: JamController): void {
   };
   refreshers.push(refreshDock);
 
+  /** The words above and below the mic on the round Start button. */
+  const startWords = (top: string, bottom: string) => {
+    startBtn.querySelector('.start-label')!.textContent = top;
+    startBtn.querySelector('.start-sub')!.textContent = bottom;
+  };
+
   jam.onState = (st: JamState) => {
     document.body.dataset.state = st;
     if (st === 'starting') grooveInfo = null;
@@ -428,7 +434,7 @@ export function startApp(jam: JamController): void {
         break;
       case 'starting':
         startBtn.setAttribute('aria-busy', 'true');
-        startBtn.querySelector('.start-label')!.textContent = 'Starting…';
+        startWords('Opening', 'the mic…');
         break;
       case 'countdown':
         show('jam');
@@ -495,7 +501,7 @@ export function startApp(jam: JamController): void {
         show('review');
         break;
     }
-    if (st !== 'starting') startBtn.querySelector('.start-label')!.textContent = 'Start jamming';
+    if (st !== 'starting') startWords('Start', 'jamming');
     stopLabel.textContent = st === 'countdown' ? 'Cancel' : 'Stop & listen back';
     recLabel.textContent = st === 'paused' || st === 'resuming' ? 'PAUSED' : 'REC';
     if (st !== 'listening') clearTimeout(goTimer);
@@ -651,9 +657,11 @@ export function startApp(jam: JamController): void {
   // ---------- The mic bar ----------
   const micMeterEl = $('#mic-meter');
   const micFill = $('#mic-fill');
+  const micHeard = $('#mic-heard');
   const micQuiet = $('#mic-quiet');
   let micShown = 0;
-  /** What the microphone hears (dBFS, -60 to 0), and the mark under which you count as quiet. */
+  let heardShown = 0;
+  /** Your playing as the drums hear it (dBFS, -60 to 0), what the microphone hears, and the mark under which you count as quiet. */
   function drawMic() {
     const m = jam.micMeter();
     const pos = (x: number) => clamp((20 * Math.log10(Math.max(x, 1e-6)) + 60) / 60, 0, 1);
@@ -661,6 +669,10 @@ export function startApp(jam: JamController): void {
     // Up at once, down gently, like a level meter.
     micShown = target > micShown ? target : micShown + (target - micShown) * 0.12;
     micFill.style.transform = `scaleX(${micShown.toFixed(3)})`;
+    // Behind it, faint: everything the microphone hears, the drums included.
+    const heard = Math.max(target, pos(m.heard));
+    heardShown = heard > heardShown ? heard : heardShown + (heard - heardShown) * 0.12;
+    micHeard.style.transform = `scaleX(${heardShown.toFixed(3)})`;
     micQuiet.hidden = m.quietRms === null;
     if (m.quietRms !== null) micQuiet.style.left = `${(pos(m.quietRms) * 100).toFixed(1)}%`;
     micMeterEl.classList.toggle('quiet', m.quiet);
