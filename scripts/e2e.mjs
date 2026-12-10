@@ -496,7 +496,7 @@ async function echoJam(browser) {
   const last = hits[hits.length - 1] ?? end + 2;
   // Your track is brought to a set level, so it is measured against itself: what is left of the drums after the strumming, against the strumming.
   const under = 20 * Math.log10(rms(g, end - 8, end - 0.5) / rms(g, end + 1, last));
-  check(under > 14, `your track leaves the drums out: what is left of them is ${under.toFixed(1)} dB under your playing (the microphone heard them about 2 dB over it)`);
+  check(under > 16, `your track leaves the drums out: what is left of them is ${under.toFixed(1)} dB under your playing (the microphone heard them about 2 dB over it)`);
 }
 
 /** Where the recording starts in the fake microphone's file (which loops), in seconds. */
