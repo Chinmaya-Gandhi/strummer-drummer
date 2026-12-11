@@ -546,8 +546,22 @@ async function practiceJam(browser) {
   await ctx.close();
 }
 
+/** Linear resampling, enough to line up envelopes and waveforms. */
+function resample(x, from, to) {
+  const y = new Float32Array(Math.floor((x.length * to) / from));
+  for (let i = 0; i < y.length; i++) {
+    const p = (i * from) / to;
+    const j = Math.floor(p);
+    const f = p - j;
+    y[i] = (x[j] ?? 0) * (1 - f) + (x[j + 1] ?? 0) * f;
+  }
+  return y;
+}
+
 /** Where the recording starts in the fake microphone's file (which loops), in seconds. */
-function startInSource(rec, src, sr) {
+function startInSource(rec, src, sr, srcRate = 48000) {
+  // The browser may record at another rate than the file (44.1 kHz on some sound cards).
+  if (srcRate !== sr) src = resample(src, srcRate, sr);
   const hop = Math.round(sr * 0.005);
   const env = (x) => {
     const n = Math.floor(x.length / hop);
