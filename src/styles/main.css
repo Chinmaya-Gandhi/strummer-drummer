@@ -2354,7 +2354,7 @@ body[data-screen='jam'] #btn-support {
   align-items: center;
   gap: 8px;
   width: fit-content;
-  margin: 0 auto 18px;
+  margin: 14px auto 18px;
   padding: 8px 16px 8px 12px;
   border-radius: 999px;
   border: 1px solid var(--line-2);
