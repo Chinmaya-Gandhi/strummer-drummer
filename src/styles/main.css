@@ -7,7 +7,7 @@
   --line-2: rgba(255, 255, 255, 0.16);
   --text: #f6f1ea;
   --muted: #a8a0b4;
-  --dim: #6f6879;
+  --dim: #8b8497;
   --amber: #ffb347;
   --coral: #ff4f6d;
   --orange: #ff8a3d;
@@ -134,10 +134,14 @@ main {
 }
 
 .icon-btn {
-  width: 44px;
-  height: 44px;
-  display: grid;
-  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 4px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   border-radius: 12px;
   color: var(--muted);
   transition: background 0.15s, color 0.15s;
@@ -151,6 +155,17 @@ main {
 .icon-btn svg {
   width: 24px;
   height: 24px;
+}
+
+.icon-label {
+  font-size: 0.62rem;
+  font-weight: 650;
+  line-height: 1;
+  letter-spacing: 0.02em;
+}
+
+body[data-screen='jam'] .icon-label {
+  display: none;
 }
 
 /* ---------- Common ---------- */
@@ -195,7 +210,47 @@ main {
   margin: 0 -16px;
   padding: 2px 16px 4px;
   scroll-padding: 16px;
-  mask-image: linear-gradient(90deg, transparent, #000 16px, #000 calc(100% - 24px), transparent);
+}
+
+/* A fade at an edge where there is more to scroll to. */
+.chips.scroll.more-right {
+  -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent);
+}
+
+.chips.scroll.more-left {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px);
+  mask-image: linear-gradient(90deg, transparent, #000 40px);
+}
+
+.chips.scroll.more-left.more-right {
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 40px, #000 calc(100% - 56px), transparent);
+}
+
+/* The start screen: every style in view, in groups. */
+.chips.grouped {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chip-group-label {
+  flex-basis: 100%;
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+.chip-hint {
+  font-size: 0.82rem;
+  color: var(--muted);
 }
 
 .chips.scroll::-webkit-scrollbar {
@@ -1761,7 +1816,7 @@ body[data-screen='jam'] #btn-support {
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  padding: 13px 22px 13px 18px;
+  padding: 9px 22px 9px 18px;
   border: 0;
   border-radius: 999px;
   background: linear-gradient(135deg, #ffe0b0, #ffc4cc);
@@ -1784,6 +1839,19 @@ body[data-screen='jam'] #btn-support {
 .machine-btn svg {
   width: 21px;
   height: 21px;
+}
+
+.machine-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  line-height: 1.15;
+}
+
+.machine-text small {
+  font-size: 0.72rem;
+  font-weight: 650;
+  color: rgba(43, 18, 24, 0.68);
 }
 
 .machine-bpm {
@@ -2254,8 +2322,12 @@ body[data-screen='jam'] #btn-support {
   }
 
   .icon-btn {
-    width: 40px;
-    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+  }
+
+  .icon-label {
+    font-size: 0.58rem;
   }
 
   .seg button {
@@ -2270,5 +2342,114 @@ body[data-screen='jam'] #btn-support {
   .start-btn svg {
     width: 68px;
     height: 68px;
+  }
+}
+
+/* ---------- Start screen: the demo, and what it can do ---------- */
+
+.demo-btn {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: fit-content;
+  margin: 0 auto 18px;
+  padding: 8px 16px 8px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-2);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 650;
+  transition: border-color 0.15s;
+}
+
+.demo-btn:hover,
+.demo-btn[aria-pressed='true'] {
+  border-color: rgba(255, 179, 71, 0.5);
+}
+
+.demo-fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transform: scaleX(var(--p, 0));
+  background: rgba(255, 179, 71, 0.16);
+  transition: transform 0.25s linear;
+}
+
+.demo-btn > :not(.demo-fill) {
+  position: relative;
+}
+
+.demo-btn svg {
+  width: 18px;
+  height: 18px;
+  color: var(--amber);
+}
+
+.demo-btn small {
+  color: var(--muted);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.features {
+  margin-top: 28px;
+}
+
+.features h2 {
+  margin: 0 0 12px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.features ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.features li {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: 10px;
+  row-gap: 3px;
+  align-content: start;
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+
+.features li svg {
+  grid-row: span 2;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  color: var(--amber);
+}
+
+.features li b {
+  font-size: 0.92rem;
+  line-height: 1.25;
+}
+
+.features li span {
+  font-size: 0.8rem;
+  line-height: 1.38;
+  color: var(--muted);
+}
+
+@media (min-width: 720px) {
+  .features ul {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }

@@ -2,7 +2,7 @@ import type { AnalyzerEvent, LockResult } from '../dsp/analyzer';
 import { Drummer } from '../music/groove';
 import { STYLES } from '../music/styles';
 import type { InstrumentId, Intensity, StyleId } from '../music/types';
-import { AudioEngine } from '../audio/engine';
+import { AudioEngine, MicError } from '../audio/engine';
 import { GrooveClock } from '../audio/clock';
 import type { StepInfo } from '../audio/scheduler';
 import type { RecFormat, RecordedTrack, RecTracks } from '../audio/mixdown';
@@ -209,7 +209,8 @@ export class JamController {
   }
 
   /** Opens the audio and the microphone for a new jam. Returns its run, or null if it could not start. */
-  private async open(): Promise<number | null> {
+  /** Opens the audio; with noMicOk, the drums play on their own when the microphone can't open. */
+  private async open(noMicOk = false): Promise<number | null> {
     if (this.state !== 'idle' && this.state !== 'review') return null;
     const run = ++this.run;
     this.machine = false;
@@ -219,9 +220,21 @@ export class JamController {
     try {
       await this.engine.open(this.settings.volume);
     } catch (err) {
-      this.setState('idle');
-      this.onError(err as Error);
-      return null;
+      let alone = false;
+      if (noMicOk && err instanceof MicError && err.kind !== 'insecure') {
+        try {
+          await this.engine.open(this.settings.volume, false);
+          alone = true;
+        } catch {
+          /* report the microphone's error */
+        }
+      }
+      if (!alone) {
+        this.setState('idle');
+        this.onError(err as Error);
+        return null;
+      }
+      this.onMessage('No microphone, so the drums play on their own. Only they are recorded.');
     }
     const sched = this.engine.scheduler!;
     sched.onStep = (s) => this.onStep(s);
@@ -255,7 +268,7 @@ export class JamController {
    * Listen again turns it into a jam that follows the player.
    */
   async startMachine(bpm: number): Promise<void> {
-    const run = await this.open();
+    const run = await this.open(true);
     if (run === null) return;
     const ctx = this.engine.ctx!;
     this.machine = true;
@@ -537,6 +550,10 @@ export class JamController {
   /** Drop the groove and find the beat again. */
   relisten(): void {
     if (this.state !== 'playing') return;
+    if (!this.engine.hasMic) {
+      this.onMessage('Listening needs the microphone. Allow it, then tap Start.');
+      return;
+    }
     this.machine = false;
     this.engine.scheduler?.stop(0.15);
     this.beginListening();

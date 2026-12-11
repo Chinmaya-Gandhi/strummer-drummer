@@ -17,6 +17,24 @@
     <meta property="og:title" content="Strummer Drummer" />
     <meta property="og:description" content="Play, sing or hum. A drummer joins in. Free, in your browser, no sign-up." />
     <meta property="og:url" content="https://chinmaya-gandhi.github.io/strummer-drummer/" />
+    <link rel="canonical" href="https://chinmaya-gandhi.github.io/strummer-drummer/" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "Strummer Drummer",
+        "url": "https://chinmaya-gandhi.github.io/strummer-drummer/",
+        "description": "Play guitar, sing or hum, and a drummer joins in: it finds your tempo and style and plays along on drum kit, bongos or cajón. Free, no sign-up, and your audio never leaves your device.",
+        "applicationCategory": "MultimediaApplication",
+        "applicationSubCategory": "Music",
+        "operatingSystem": "Any (runs in a web browser)",
+        "browserRequirements": "A current browser; a microphone to jam (the drum machine plays without one)",
+        "isAccessibleForFree": true,
+        "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+        "image": "https://chinmaya-gandhi.github.io/strummer-drummer/og-image.png",
+        "author": { "@type": "Person", "name": "Chinmaya Gandhi", "url": "https://chinmaya-gandhi.github.io/" }
+      }
+    </script>
     <meta property="og:image" content="https://chinmaya-gandhi.github.io/strummer-drummer/og-image.png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
@@ -111,12 +129,15 @@
         <div class="top-actions">
           <button id="btn-support" class="icon-btn" type="button" aria-label="Buy me a beer" title="Buy me a beer">
             <svg aria-hidden="true"><use href="#i-beer" /></svg>
+            <span class="icon-label" aria-hidden="true">Support</span>
           </button>
           <button id="btn-help" class="icon-btn" type="button" aria-label="How to jam" title="How to jam">
             <svg aria-hidden="true"><use href="#i-help" /></svg>
+            <span class="icon-label" aria-hidden="true">Help</span>
           </button>
           <button id="btn-settings" class="icon-btn" type="button" aria-label="Settings" title="Settings">
             <svg aria-hidden="true"><use href="#i-gear" /></svg>
+            <span class="icon-label" aria-hidden="true">Settings</span>
           </button>
         </div>
       </header>
@@ -130,6 +151,12 @@
               Strum a guitar, sing, hum, or play piano or flute at a steady pace. In about five seconds a drummer finds your
               tempo and style and plays along on drum kit, bongos or cajón.
             </p>
+            <button id="btn-demo" class="demo-btn" type="button" aria-pressed="false" data-sec="17" title="Hear a strummed guitar, then the drums joining in">
+              <span class="demo-fill" aria-hidden="true"></span>
+              <svg aria-hidden="true"><use href="#i-play" /></svg>
+              <span>Hear a demo</span>
+              <small id="demo-time">0:17</small>
+            </button>
             <div class="start-wrap">
               <button id="btn-start" class="start-btn" type="button">
                 <span class="start-ring" aria-hidden="true"></span>
@@ -139,7 +166,7 @@
               </button>
               <button id="btn-machine" class="machine-btn" type="button" title="Drums straight away at a set tempo, without listening first. Good for practice.">
                 <svg aria-hidden="true"><use href="#i-drum" /></svg>
-                <span>Drum machine</span>
+                <span class="machine-text"><span>Drum machine</span><small>No mic needed</small></span>
                 <span class="machine-bpm"><span id="machine-bpm">100</span> BPM</span>
               </button>
               <div class="favs" id="favs" role="group" aria-label="Favourite grooves" hidden></div>
@@ -150,7 +177,7 @@
           <div class="card setup" aria-label="Setup">
             <div class="row">
               <span class="row-label" id="lbl-style">Style</span>
-              <div class="chips scroll" data-control="style" role="group" aria-labelledby="lbl-style"></div>
+              <div class="chips grouped" data-control="style" role="group" aria-labelledby="lbl-style"></div>
             </div>
             <div class="row">
               <span class="row-label" id="lbl-inst">Drummer plays</span>
@@ -170,6 +197,17 @@
             <li><b>Play</b> on the high beep after 3, 2, 1: strum, sing, hum or play. The drums come in on your next “1” and follow you as you go.</li>
             <li><b>Pause</b> any time, or <b>End</b> with a big finish, then listen back and download your jam.</li>
           </ol>
+          <section class="features" aria-labelledby="feat-title">
+            <h2 id="feat-title">What it can do</h2>
+            <ul>
+              <li><svg aria-hidden="true"><use href="#i-mic" /></svg><b>Finds your groove</b><span>Picks up your tempo and style, and drifts with you if you speed up.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-energy" /></svg><b>Chorus</b><span>One tap for a fill, a lift and a crash. Tap again for the verse.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-tap" /></svg><b>Tap tempo</b><span>Tap four beats if it hears you wrong.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-end" /></svg><b>Big finish</b><span>End in 1, 2 or 4 bars with a build-up and one big hit.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-cut" /></svg><b>Trim and save</b><span>Cut the ends, then download MP3 or WAV, mixed or as tracks.</span></li>
+              <li><svg aria-hidden="true"><use href="#i-star" /></svg><b>Favourites</b><span>Save a groove you like. One tap brings it back.</span></li>
+            </ul>
+          </section>
           <p class="tip">
             Tip: playing through the phone's speaker is fine: the app takes its own drums out of what the mic hears. Wired headphones still give the cleanest recording.
           </p>
@@ -401,11 +439,11 @@
           <dt>The red line</dt>
           <dd>The drums are about to stop: you went quiet, or you pressed End. Play on before it runs out and they keep going.</dd>
           <dt>The mic bar</dt>
-          <dd>Shows what the microphone hears while the drums play. Left of the white mark counts as quiet, and then the red line starts. If it stays right of the mark after you stop, the drums from your speaker or noise in the room keep it there: use headphones, turn the drums down, or press End.</dd>
+          <dd>Shows what the microphone hears while the drums play. Bright: your playing, with the app's own drums taken out. Faint: everything the mic hears. Left of the white mark counts as quiet, and then the red line starts. If the bright part stays right of the mark after you stop, noise in the room is keeping it there: try somewhere quieter, or headphones.</dd>
           <dt>Following you</dt>
           <dd>While you play, the drums drift with you when you speed up or slow down a little (Settings → Follow my tempo). For a bigger change, use − and +, Tap tempo or Listen again.</dd>
           <dt>Drum machine</dt>
-          <dd>On the start screen: the drums start straight away at a set tempo, without listening first, and keep it (change it with − and +). They don't stop by themselves. Listen again turns it into a jam that follows you.</dd>
+          <dd>On the start screen: the drums start straight away at a set tempo, without listening first, and keep it (change it with − and +). They don't stop by themselves. Listen again turns it into a jam that follows you. It plays without a microphone too: then only the drums are recorded.</dd>
           <dt>Favourites</dt>
           <dd>After a jam, Save as favourite keeps its style, drums and tempo. Tap it on the start screen to start the drum machine with that groove; × removes it.</dd>
           <dt>Trim</dt>
@@ -434,7 +472,6 @@
           </div>
           <div class="support-pay">
             <div class="copy-row"><span class="copy-label">UPI ID</span><code class="selectable">chinmaya90@oksbi</code><button type="button" class="pill" data-copy="chinmaya90@oksbi">Copy</button></div>
-            <div class="copy-row"><span class="copy-label">Mobile</span><code class="selectable">8082757037</code><button type="button" class="pill" data-copy="8082757037">Copy</button></div>
             <button id="btn-save-qr" class="pill save-qr" type="button"><svg aria-hidden="true"><use href="#i-download" /></svg>Save QR image</button>
             <p class="support-tip">Paying from this phone? Save the QR, then pick it from your gallery in your UPI app's Scan.</p>
           </div>

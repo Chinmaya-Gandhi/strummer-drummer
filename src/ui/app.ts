@@ -21,10 +21,17 @@ const ENERGY_NAMES: Record<Intensity, string> = { 1: 'soft', 2: 'medium', 3: 'fu
 const LIKELY: StyleId[] = ['pop', 'rock', 'ballad', 'folk', 'country', 'shuffle', 'waltz', 'reggae', 'funk', 'lofi', 'sixeight', 'disco'];
 const CHIP_ORDER: StyleId[] = [...LIKELY.filter((id) => STYLE_ORDER.includes(id)), ...STYLE_ORDER.filter((id) => !LIKELY.includes(id))];
 
+/** The start screen's style groups (Auto comes first, on its own). */
+const STYLE_GROUPS: [string, StyleId[]][] = [
+  ['Western', ['pop', 'rock', 'ballad', 'folk', 'country', 'shuffle', 'waltz', 'sixeight', 'funk', 'lofi', 'disco']],
+  ['Latin & Caribbean', ['bossa', 'latin', 'reggae']],
+  ['Indian', ['keherwa', 'dadra']],
+];
+
 const MIC_HELP: Record<string, string> = {
-  denied: 'Microphone blocked. Allow it from the icon in the address bar, then tap Start again.',
-  notfound: 'No microphone found. Plug one in, or use a phone or laptop with a built-in mic.',
-  busy: 'The microphone is in use by another app. Close that app and try again.',
+  denied: 'Microphone blocked. Allow it from the icon in the address bar, then tap Start again. Or tap Drum machine: it plays without the mic.',
+  notfound: 'No microphone found. Plug one in, or use a phone or laptop with a built-in mic. Or tap Drum machine: it plays without one.',
+  busy: 'The microphone is in use by another app. Close that app and try again. Or tap Drum machine: it plays without the mic.',
   insecure: 'Open this page over https to use the microphone.',
   unsupported: "This browser can't do live audio. Try the latest Chrome, Edge, Firefox or Safari.",
 };
@@ -104,8 +111,42 @@ export function startApp(jam: JamController): void {
       b.innerHTML = det && s.style === 'auto' ? `Auto <small>· ${STYLES[det].name}</small>` : 'Auto';
     }
   });
-  // Style rows scroll sideways: with a mouse wheel too, and the chosen one in view.
+  // The start screen shows every style, in groups (the jam screen's row scrolls).
+  {
+    const home = $('#screen-home [data-control="style"]');
+    const chip = (v: string) => home.querySelector<HTMLButtonElement>(`button[data-value="${v}"]`);
+    const placed = new Set<string>(['auto']);
+    const group = (label: string, ids: StyleId[]) => {
+      const g = document.createElement('div');
+      g.className = 'chip-group';
+      const h = document.createElement('span');
+      h.className = 'chip-group-label';
+      h.textContent = label;
+      g.append(h, ...ids.map(chip).filter((b): b is HTMLButtonElement => b !== null));
+      for (const id of ids) placed.add(id);
+      return g;
+    };
+    const first = document.createElement('div');
+    first.className = 'chip-group';
+    const hint = document.createElement('span');
+    hint.className = 'chip-hint';
+    hint.textContent = 'picks one from how you play';
+    first.append(chip('auto')!, hint);
+    const groups = STYLE_GROUPS.map(([label, ids]) => group(label, ids));
+    // A style not in a group yet goes with the first group.
+    for (const b of home.querySelectorAll<HTMLButtonElement>('button')) if (!placed.has(b.dataset.value!)) groups[0].append(b);
+    home.replaceChildren(first, ...groups);
+  }
+  // Style rows scroll sideways: with a mouse wheel too, and the chosen one in view;
+  // a fade at an edge shows there is more that way.
   for (const row of $$('.chips.scroll')) {
+    const edges = () => {
+      const max = row.scrollWidth - row.clientWidth;
+      row.classList.toggle('more-left', row.scrollLeft > 4);
+      row.classList.toggle('more-right', row.scrollLeft < max - 4);
+    };
+    row.addEventListener('scroll', edges, { passive: true });
+    new ResizeObserver(edges).observe(row);
     row.addEventListener(
       'wheel',
       (e) => {
@@ -552,6 +593,35 @@ export function startApp(jam: JamController): void {
     if (bars) toast(`Big finish in ${bars} bar${bars > 1 ? 's' : ''}. Tap it again to carry on.`, false, 2600);
   };
   jam.onMessage = (text) => toast(text, false, 4200);
+
+  // The demo on the start screen: a strummed guitar, then the drums coming in.
+  const demoBtn = $<HTMLButtonElement>('#btn-demo');
+  const demoTime = $('#demo-time');
+  const demoSec = Number(demoBtn.dataset.sec) || 15;
+  let demo: HTMLAudioElement | null = null;
+  const clock = (t: number) => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`;
+  const showDemo = () => {
+    const playing = !!demo && !demo.paused;
+    const len = demo && Number.isFinite(demo.duration) ? demo.duration : demoSec;
+    const at = demo?.currentTime ?? 0;
+    demoBtn.setAttribute('aria-pressed', String(playing));
+    demoBtn.querySelector('use')!.setAttribute('href', playing ? '#i-pause' : '#i-play');
+    demoBtn.style.setProperty('--p', (at / len).toFixed(3));
+    demoTime.textContent = clock(Math.round(len - at));
+  };
+  demoBtn.addEventListener('click', () => {
+    if (!demo) {
+      demo = new Audio(`${import.meta.env.BASE_URL}demo/demo.mp3`);
+      for (const ev of ['play', 'pause', 'timeupdate', 'loadedmetadata']) demo.addEventListener(ev, showDemo);
+      demo.addEventListener('ended', () => {
+        demo!.currentTime = 0;
+        showDemo();
+      });
+    }
+    if (demo.paused) void demo.play().catch(() => toast("The demo couldn't play here.", true));
+    else demo.pause();
+  });
+  for (const sel of ['#btn-start', '#btn-machine', '#favs']) $(sel).addEventListener('click', () => demo?.pause());
   jam.onError = (err) => showError(err);
 
   function showError(err: Error) {

@@ -7,8 +7,10 @@
 //     ending, stops, and checks the drum track's timing against the guitar.
 //  3. A hummed tune that stops after a while, phone screen: the drums find
 //     its tempo, then show the red line and end the song when it stops.
-//  4. The home screen's extras, phone screen: the icons, the support sheet,
-//     the settings' links, and a saved favourite started as a drum machine.
+//  4. The home screen's extras, phone screen: the labelled icons, the styles in
+//     groups, the demo, the support sheet, the settings' links, a saved
+//     favourite started as a drum machine, and the drum machine with the
+//     microphone blocked.
 //  5. Strums that stop, phone screen, with the app's own sound played back into
 //     the microphone 140 ms late and louder than the guitar (?echo=140,6, as
 //     from a phone's speaker): it finds its echo, ends the song when the
@@ -575,8 +577,26 @@ async function extras(browser) {
   const icons = await page.$$eval('#btn-support, #btn-help, #btn-settings', (els) =>
     els.map((e) => e.getBoundingClientRect()).map((b) => ({ top: b.top, right: b.right, w: b.width })),
   );
-  check(icons.length === 3 && icons.every((b) => b.top < 80 && b.right > 390 - 170 && b.w > 0 && b.w <= 48), `support, help and settings sit top right (at ${icons.map((b) => Math.round(b.right)).join(', ')} px)`);
+  check(icons.length === 3 && icons.every((b) => b.top < 80 && b.right > 390 - 190 && b.w > 0 && b.w <= 64), `support, help and settings sit top right (at ${icons.map((b) => Math.round(b.right)).join(', ')} px)`);
   check(!(await page.evaluate(() => document.body.innerText.includes('Free & open source'))), 'no footer on the home screen');
+  const labels = await page.$$eval('.top-actions .icon-label', (els) => els.map((e) => e.textContent.trim()));
+  check(labels.join(',') === 'Support,Help,Settings', `the icons say what they are (${labels.join(', ')})`);
+  const styles = await page.$eval('#screen-home [data-control="style"]', (el) => {
+    const box = el.getBoundingClientRect();
+    const chips = [...el.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
+    return { n: chips.length, cut: chips.filter((c) => c.left < box.left - 1 || c.right > box.right + 1).length, groups: [...el.querySelectorAll('.chip-group-label')].map((g) => g.textContent) };
+  });
+  check(styles.n === 17 && styles.cut === 0, `all ${styles.n} styles are in view on the start screen (${styles.cut} cut off)`);
+  check(styles.groups.join(',') === 'Western,Latin & Caribbean,Indian', `in groups: ${styles.groups.join(', ')}`);
+  check(/No mic needed/.test(await page.textContent('#btn-machine')), 'the drum machine says it needs no mic');
+  const feats = await page.$$eval('.features li b', (bs) => bs.map((b) => b.textContent));
+  check(feats.length === 6, `what it can do: ${feats.join(', ')}`);
+  await page.click('#btn-demo');
+  await page.waitForTimeout(2500);
+  const demo = await page.$eval('#btn-demo', (b) => ({ on: b.getAttribute('aria-pressed'), p: parseFloat(b.style.getPropertyValue('--p')), left: document.querySelector('#demo-time').textContent }));
+  check(demo.on === 'true' && demo.p > 0.05, `the demo plays (${Math.round(demo.p * 100)}% in, ${demo.left} left)`);
+  await page.click('#btn-demo');
+  check((await page.getAttribute('#btn-demo', 'aria-pressed')) === 'false', 'and pauses');
   await page.click('#btn-settings');
   const about = await page.$$eval('#settings .about a', (as) => as.map((a) => a.textContent.trim()));
   check(about.includes('Code') && about.includes('Credits'), `Settings links to the code and the credits (${about.join(', ')})`);
@@ -592,7 +612,8 @@ async function extras(browser) {
   });
   check(qr.modules > 300 && qr.w >= 160 && Math.abs(qr.w - qr.h) < 2, `the QR code is drawn (${Math.round(qr.w)} px, ${qr.modules} modules)`);
   const codes = await page.$$eval('#support code', (cs) => cs.map((c) => c.textContent.trim()));
-  check(codes.length === 2 && codes[0].includes('@') && /^\d{10}$/.test(codes[1]), 'the UPI ID and mobile number are there to copy');
+  check(codes.length === 1 && codes[0].includes('@'), 'the UPI ID is there to copy');
+  check(!/\d{10}/.test(await page.textContent('#support')), 'and no phone number');
   const dl = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), page.click('#btn-save-qr')]).then(([d]) => d, () => null);
   const png = dl ? readFileSync(await dl.path()) : null;
   check(!!png && png.length > 1000 && png[1] === 0x50, `Save QR image downloads a PNG (${dl?.suggestedFilename() ?? 'nothing'})`);
@@ -617,6 +638,28 @@ async function extras(browser) {
   check(await waitFor(page, 'body[data-state="review"]', 15000), 'Stop ends it');
   check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
   await ctx.close();
+
+  // The microphone blocked: Start says so and points to the drum machine, which plays the drums on their own.
+  const noMic = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const p2 = await noMic.newPage();
+  const errs2 = [];
+  p2.on('pageerror', (e) => errs2.push(e.message));
+  await p2.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('Permission denied', 'NotAllowedError'));
+  });
+  await p2.goto(url, { waitUntil: 'networkidle' });
+  await p2.click('#btn-start');
+  await p2.waitForTimeout(1500);
+  const said = (await p2.textContent('#toast')).trim();
+  check(/blocked/i.test(said) && /Drum machine/.test(said), `a blocked mic says so and points to the drum machine ("${said}")`);
+  await p2.click('#btn-machine');
+  check(await waitFor(p2, 'body[data-state="playing"]', 8000), 'the drum machine plays without the mic');
+  await p2.waitForTimeout(2500);
+  await p2.screenshot({ path: `${out}/${name}-4-no-mic.png` });
+  await p2.click('#btn-stop');
+  check(await waitFor(p2, 'body[data-state="review"]', 15000), 'and stops to a recording of the drums');
+  check(errs2.length === 0, `no page errors without a mic${errs2.length ? ': ' + errs2.join(' | ') : ''}`);
+  await noMic.close();
 }
 
 const only = process.env.E2E_ONLY ?? '';

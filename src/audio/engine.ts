@@ -86,15 +86,21 @@ export class AudioEngine {
     return () => this.listeners.delete(fn);
   }
 
+  /** Whether the microphone is on (the drum machine can play without it). */
+  get hasMic(): boolean {
+    return this.stream !== null;
+  }
+
   get isOpen(): boolean {
     return !!this.ctx;
   }
 
   /** Opens the microphone and builds the audio graph. Call from a click or tap. */
-  async open(volume: number): Promise<void> {
+  /** Opens the audio: with the microphone, or (withMic false) the drums alone. */
+  async open(volume: number, withMic = true): Promise<void> {
     if (this.ctx) return;
     if (!window.isSecureContext) throw new MicError('insecure', 'The microphone needs a secure (https) page.');
-    if (!navigator.mediaDevices?.getUserMedia || typeof AudioWorkletNode === 'undefined') {
+    if ((withMic && !navigator.mediaDevices?.getUserMedia) || typeof AudioWorkletNode === 'undefined') {
       throw new MicError('unsupported', 'This browser cannot record audio here.');
     }
     // iOS 17+: keep playback on the loudspeaker while the microphone is on.
@@ -104,14 +110,16 @@ export class AudioEngine {
     } catch {
       /* not supported */
     }
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
-        video: false,
-      });
-    } catch (err) {
-      throw toMicError(err);
+    let stream: MediaStream | null = null;
+    if (withMic) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+          video: false,
+        });
+      } catch (err) {
+        throw toMicError(err);
+      }
     }
     // Made after the microphone opens: iOS settles its sample rate then.
     const ctx = new AudioContext({ latencyHint: 'interactive' });
@@ -119,11 +127,11 @@ export class AudioEngine {
       await ctx.resume();
       await ctx.audioWorklet.addModule(`${BASE}worklets/tap-processor.js`);
     } catch (err) {
-      stream.getTracks().forEach((t) => t.stop());
+      stream?.getTracks().forEach((t) => t.stop());
       void ctx.close();
       throw new MicError('unsupported', `Audio could not start: ${String((err as Error)?.message ?? err)}`);
     }
-    const mic = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
+    const mic = stream ? new MediaStreamAudioSourceNode(ctx, { mediaStream: stream }) : null;
     // Debug (?echo=150 or ?echo=150,-6): the speaker fed back into the
     // microphone, late and thin like a phone's, to test with a fake microphone.
     const sim = /[?&]echo=(\d+(?:\.\d+)?)(?:,(-?\d+(?:\.\d+)?))?/.exec(location.search);
@@ -139,7 +147,7 @@ export class AudioEngine {
     // The tap makes no sound, but must be pulled by the destination to run everywhere.
     const silent = new GainNode(ctx, { gain: 0 });
     tap.connect(silent).connect(ctx.destination);
-    mic.connect(tap, 0, 0);
+    mic?.connect(tap, 0, 0);
     const drumBus = new GainNode(ctx, { gain: 1 });
     drumBus.connect(tap, 0, 1);
     const vol = new GainNode(ctx, { gain: volume });
@@ -158,7 +166,7 @@ export class AudioEngine {
     ]);
     this.encoder.postMessage({ type: 'port', port: r.port2 } satisfies EncoderCommand, [r.port2]);
 
-    const track = stream.getAudioTracks()[0];
+    const track = stream?.getAudioTracks()[0];
     const lat = (track?.getSettings() as MediaTrackSettings & { latency?: number }).latency;
     if (typeof lat === 'number' && lat > 0 && lat < 0.3) this.inputLatency = lat;
     track?.addEventListener('ended', () => this.onMicLost());
@@ -167,7 +175,7 @@ export class AudioEngine {
     this.stream = stream;
     this.tap = tap;
     this.volumeNode = vol;
-    this.nodes = [mic, tap, silent, drumBus, vol, limiter];
+    this.nodes = [...(mic ? [mic] : []), tap, silent, drumBus, vol, limiter];
     this.scheduler = new Scheduler(ctx, this.bank, drumBus, this.timer);
     this.samplesReady = this.bank.load(ctx);
     this.echoHint(this.estimateLatency());
