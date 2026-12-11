@@ -169,6 +169,11 @@
                 <span class="machine-text"><span>Drum machine</span><small>No mic needed</small></span>
                 <span class="machine-bpm"><span id="machine-bpm">100</span> BPM</span>
               </button>
+              <button id="btn-practice" class="practice-btn" type="button" title="The drums keep a steady tempo, and a needle shows each strum: early, on the beat or late. A score at the end.">
+                <svg aria-hidden="true"><use href="#i-tap" /></svg>
+                <span>Practice my timing</span>
+                <span class="practice-bpm"><span id="practice-bpm">100</span> BPM</span>
+              </button>
               <div class="favs" id="favs" role="group" aria-label="Favourite grooves" hidden></div>
               <p class="start-note">Free. No sign-up. Your audio never leaves this device.</p>
             </div>
@@ -243,6 +248,11 @@
                 <div class="mic-meter" id="mic-meter" title="Bright: your playing, with the drums taken out. Faint: everything the microphone hears. Left of the white mark counts as quiet, and then the red line starts.">
                   <svg aria-hidden="true"><use href="#i-mic" /></svg>
                   <div class="mic-track" aria-hidden="true"><s id="mic-heard"></s><i id="mic-fill"></i><b id="mic-quiet" hidden></b></div>
+                </div>
+                <div class="timing-meter" id="timing" title="Each strum against the beat: left is early, right is late. The ring is where you have been leaning lately.">
+                  <span>Early</span>
+                  <div class="tm-track" aria-hidden="true"><i class="tm-zone"></i><b class="tm-mid"></b><em id="tm-lean" hidden></em><s id="tm-dot"></s></div>
+                  <span>Late</span>
                 </div>
                 <div class="stopline" id="stopline" aria-hidden="true"><i></i></div>
                 <div class="pad" id="groove-pad" title="Tap here on the beat to re-time the drums">
@@ -323,6 +333,20 @@
           <div class="groove-save" id="groove-save" hidden>
             <span id="groove-name"></span>
             <button id="btn-fav" class="pill" type="button"><svg aria-hidden="true"><use href="#i-star" /></svg><span>Save as favourite</span></button>
+          </div>
+          <div class="card practice-card" id="practice-result" hidden>
+            <h3>Your timing</h3>
+            <div class="pr-stats">
+              <div><b id="pr-on">–</b><span>on the beat</span></div>
+              <div><b id="pr-lean">–</b><span id="pr-lean-label">no rush, no drag</span></div>
+              <div><b id="pr-spread">–</b><span>wander</span></div>
+            </div>
+            <div class="pr-chart-wrap">
+              <span class="pr-axis pr-ahead">ahead</span>
+              <svg id="pr-chart" viewBox="0 0 300 80" preserveAspectRatio="none" role="img" aria-label="Early or late, bar by bar"></svg>
+              <span class="pr-axis pr-behind">behind</span>
+            </div>
+            <p class="pr-note" id="pr-note"></p>
           </div>
           <div class="card trim" id="trim" hidden>
             <div class="trim-head">
@@ -444,6 +468,8 @@
           <dd>While you play, the drums drift with you when you speed up or slow down a little (Settings → Follow my tempo). For a bigger change, use − and +, Tap tempo or Listen again.</dd>
           <dt>Drum machine</dt>
           <dd>On the start screen: the drums start straight away at a set tempo, without listening first, and keep it (change it with − and +). They don't stop by themselves. Listen again turns it into a jam that follows you. It plays without a microphone too: then only the drums are recorded.</dd>
+          <dt>Practice my timing</dt>
+          <dd>On the start screen: the drums keep a steady tempo (change it with − and +) and a needle shows each strum, early, on the beat or late. Stop, and the score shows how often you were on the beat, whether you rush or drag, and bar by bar where you drifted.</dd>
           <dt>Favourites</dt>
           <dd>After a jam, Save as favourite keeps its style, drums and tempo. Tap it on the start screen to start the drum machine with that groove; × removes it.</dd>
           <dt>Trim</dt>

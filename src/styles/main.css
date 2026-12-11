@@ -2453,3 +2453,222 @@ body[data-screen='jam'] #btn-support {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+/* ---------- Practice ---------- */
+
+.practice-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 20px 9px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 179, 71, 0.45);
+  background: rgba(255, 179, 71, 0.07);
+  color: var(--text);
+  font-size: 0.95rem;
+  font-weight: 700;
+  transition: background 0.15s, transform 0.12s;
+}
+
+.practice-btn:hover {
+  background: rgba(255, 179, 71, 0.13);
+}
+
+.practice-btn:active {
+  transform: scale(0.97);
+}
+
+.practice-btn svg {
+  width: 19px;
+  height: 19px;
+  color: var(--amber);
+}
+
+.practice-bpm {
+  padding-left: 10px;
+  border-left: 1px solid var(--line-2);
+  color: var(--muted);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The needle takes the mic bar's place while practising. */
+.timing-meter {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  flex: none;
+  margin-bottom: 6px;
+  font-size: 0.68rem;
+  font-weight: 650;
+  color: var(--muted);
+}
+
+body[data-practice] .timing-meter {
+  display: flex;
+}
+
+body[data-practice] .mic-meter {
+  display: none;
+}
+
+.tm-track {
+  position: relative;
+  flex: 1;
+  height: 14px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+/* ±30 ms: on the beat. */
+.tm-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 25%;
+  right: 25%;
+  border-radius: 7px;
+  background: rgba(46, 224, 181, 0.12);
+}
+
+.tm-mid {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+#tm-dot,
+#tm-lean {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+
+#tm-dot {
+  width: 10px;
+  height: 10px;
+  opacity: 0;
+  background: var(--tm, #fff);
+}
+
+#tm-dot.hit {
+  animation: tm-hit 0.7s ease-out;
+}
+
+@keyframes tm-hit {
+  from {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1.3);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.8);
+  }
+}
+
+#tm-lean {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--tm, #fff);
+  transition: left 0.25s ease-out, border-color 0.25s;
+}
+
+[data-tone='on'] {
+  --tm: #2ee0b5;
+}
+
+[data-tone='near'] {
+  --tm: var(--amber);
+}
+
+[data-tone='off'] {
+  --tm: #ff6b6b;
+}
+
+.practice-card {
+  padding: 16px 18px;
+  margin-bottom: 14px;
+}
+
+.practice-card h3 {
+  margin: 0 0 12px;
+  font-size: 0.78rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.pr-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.pr-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pr-stats b {
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.pr-stats span {
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.pr-chart-wrap {
+  position: relative;
+}
+
+#pr-chart {
+  display: block;
+  width: 100%;
+  height: 80px;
+}
+
+#pr-chart line {
+  stroke: rgba(255, 255, 255, 0.25);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+#pr-chart rect {
+  fill: var(--tm, #fff);
+  rx: 2px;
+}
+
+.pr-axis {
+  position: absolute;
+  left: 0;
+  font-size: 0.66rem;
+  color: var(--dim);
+}
+
+.pr-ahead {
+  top: 0;
+}
+
+.pr-behind {
+  bottom: 0;
+}
+
+.pr-note {
+  margin: 10px 0 0;
+  font-size: 0.88rem;
+  color: var(--muted);
+}

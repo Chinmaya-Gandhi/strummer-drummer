@@ -1,4 +1,5 @@
 import { JamController, type JamInfo, type JamState } from '../app/controller';
+import { MIN_STRUMS } from '../app/practice';
 import { MicError } from '../audio/engine';
 import type { RecordedTrack } from '../audio/mixdown';
 import { peaks, trimMp3, trimWav } from '../audio/trim';
@@ -574,11 +575,12 @@ export function startApp(jam: JamController): void {
     listenSub.textContent = `Hearing about ${Math.round(bpm)} BPM`;
   };
   jam.onInfo = (info) => {
+    document.body.toggleAttribute('data-practice', info.practice);
     const changedBeats = lastInfo?.beatsPerBar !== info.beatsPerBar;
     lastInfo = info;
     bpmOut.textContent = String(Math.round(info.bpm));
     const st = STYLES[info.style];
-    nowPlaying.innerHTML = `<b>${st.name}</b> · ${INSTRUMENT_NAMES[info.instrument]} · ${info.beatsPerBar}/4 · ${ENERGY_NAMES[info.intensity]}${info.chorus ? ' · chorus' : ''}${info.machine ? ' · drum machine' : ''}`;
+    nowPlaying.innerHTML = `<b>${st.name}</b> · ${INSTRUMENT_NAMES[info.instrument]} · ${info.beatsPerBar}/4 · ${ENERGY_NAMES[info.intensity]}${info.chorus ? ' · chorus' : ''}${info.machine ? (info.practice ? ' · practice' : ' · drum machine') : ''}`;
     grooveInfo = info;
     // The drum machine starts next time where it was left.
     if (info.machine && Math.round(info.bpm) !== s.machineBpm) {
@@ -622,7 +624,7 @@ export function startApp(jam: JamController): void {
     else demo.pause();
     showDemo();
   });
-  for (const sel of ['#btn-start', '#btn-machine', '#favs']) $(sel).addEventListener('click', () => demo?.pause());
+  for (const sel of ['#btn-start', '#btn-machine', '#btn-practice', '#favs']) $(sel).addEventListener('click', () => demo?.pause());
   jam.onError = (err) => showError(err);
 
   function showError(err: Error) {
@@ -836,7 +838,71 @@ export function startApp(jam: JamController): void {
   let fullDur = 0;
   let keep = { from: 0, to: 0 };
 
+  // Practice: the needle on the jam screen (each strum, and where they lean lately) ...
+  const tmDot = $('#tm-dot');
+  const tmLean = $('#tm-lean');
+  let lean = 0;
+  let strums = 0;
+  /** Where an offset sits on the needle's track: ±60 ms reach the ends. */
+  const at = (off: number) => `${(50 + 50 * Math.max(-1, Math.min(1, off / 0.06))).toFixed(1)}%`;
+  const tone = (off: number) => (Math.abs(off) <= 0.015 ? 'on' : Math.abs(off) <= 0.035 ? 'near' : 'off');
+  jam.onTiming = (off) => {
+    lean = strums++ ? 0.75 * lean + 0.25 * off : off;
+    tmDot.style.left = at(off);
+    tmDot.dataset.tone = tone(off);
+    tmDot.classList.remove('hit');
+    void tmDot.offsetWidth;
+    tmDot.classList.add('hit');
+    tmLean.style.left = at(lean);
+    tmLean.dataset.tone = tone(lean);
+    tmLean.hidden = false;
+  };
+  const resetNeedle = () => {
+    strums = 0;
+    lean = 0;
+    tmLean.hidden = true;
+    tmDot.classList.remove('hit');
+  };
+  $('#btn-practice').addEventListener('click', resetNeedle);
+
+  // ... and the score on the review screen.
+  function showPractice() {
+    const card = $('#practice-result');
+    const r = jam.practiceResult();
+    card.hidden = !r;
+    if (!r) return;
+    const ms = (x: number) => Math.round(Math.abs(x) * 1000);
+    const enough = r.strums >= MIN_STRUMS;
+    $('#pr-on').textContent = enough ? `${Math.round(r.onBeat * 100)}%` : '–';
+    $('#pr-lean').textContent = !enough ? '–' : ms(r.lean) < 5 ? 'On it' : `${ms(r.lean)} ms`;
+    $('#pr-lean-label').textContent = !enough || ms(r.lean) < 5 ? 'no rush, no drag' : r.lean < 0 ? 'ahead: rushing' : 'behind: dragging';
+    $('#pr-spread').textContent = enough ? `±${ms(r.spread)} ms` : '–';
+    $('#pr-note').textContent = !enough
+      ? `Only ${r.strums} strum${r.strums === 1 ? '' : 's'} heard: play a little longer to get a score.`
+      : r.onBeat >= 0.8 && r.spread <= 0.015
+        ? 'Rock solid. Try a faster tempo.'
+        : r.lean <= -0.01
+          ? 'You tend to rush. Relax into the beat and let the drums lead.'
+          : r.lean >= 0.01
+            ? 'You tend to lag. Lean in a little and feel the beat coming.'
+            : 'You are centred, but the strums wander. Try a slower tempo until they settle.';
+    // Bar by bar: up for ahead, down for behind, ±60 ms full height.
+    const chart = $('#pr-chart');
+    const n = Math.max(1, r.bars.length);
+    const w = 300 / n;
+    chart.innerHTML =
+      '<line x1="0" y1="40" x2="300" y2="40" />' +
+      r.bars
+        .map((b, i) => {
+          const h = Math.max(1, Math.min(1, Math.abs(b.off) / 0.06) * 36);
+          const y = b.off < 0 ? 40 - h : 40;
+          return `<rect x="${(i * w + w * 0.15).toFixed(1)}" y="${y.toFixed(1)}" width="${(w * 0.7).toFixed(1)}" height="${h.toFixed(1)}" data-tone="${tone(b.off)}"><title>Bar ${i + 1}: ${ms(b.off)} ms ${b.off < 0 ? 'ahead' : 'behind'}</title></rect>`;
+        })
+        .join('');
+  }
+
   function showReview() {
+    showPractice();
     fullTracks = jam.recording?.tracks ?? [];
     fullDur = fullTracks.length ? Math.max(...fullTracks.map((t) => t.duration)) : 0;
     keep = { from: 0, to: fullDur };
@@ -923,12 +989,14 @@ export function startApp(jam: JamController): void {
   const favName = (f: Favourite) => `${STYLES[f.style].name} · ${INSTRUMENT_NAMES[f.instrument]} · ${f.bpm} BPM`;
   const sameFav = (a: Favourite, b: Favourite) => a.style === b.style && a.instrument === b.instrument && a.bpm === b.bpm;
   $('#btn-machine').addEventListener('click', () => void jam.startMachine(s.machineBpm));
+  $('#btn-practice').addEventListener('click', () => void jam.startMachine(s.machineBpm, true));
   let favsShown = '';
   refreshers.push(() => {
     const sig = JSON.stringify([s.machineBpm, s.favourites]);
     if (sig === favsShown) return;
     favsShown = sig;
     $('#machine-bpm').textContent = String(s.machineBpm);
+    $('#practice-bpm').textContent = String(s.machineBpm);
     favsEl.replaceChildren();
     favsEl.hidden = !s.favourites.length;
     s.favourites.forEach((f, i) => {

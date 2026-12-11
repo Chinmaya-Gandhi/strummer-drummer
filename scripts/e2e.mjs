@@ -15,11 +15,13 @@
 //     the microphone 140 ms late and louder than the guitar (?echo=140,6, as
 //     from a phone's speaker): it finds its echo, ends the song when the
 //     strumming stops all the same, and leaves the drums out of your track.
+//  6. Practice my timing, phone screen: the drums at the guitar's tempo, the
+//     needle moving with the strums, and the score when it stops.
 // The first also checks the mic bar and Chorus while playing, then trims the
 // recording, undoes that, and saves the groove as a favourite.
 //
 //   node scripts/e2e.mjs [url]     (default: the live site)
-//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum, extras, echo)
+//   E2E_ONLY=hum node scripts/e2e.mjs [url]     (just one of phone, laptop, hum, extras, echo, practice)
 //   E2E_DEBUG=1 node scripts/e2e.mjs [url]       (prints the app's timing log: locks, the first "1", tempo corrections)
 import { chromium } from 'playwright-core';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -501,6 +503,49 @@ async function echoJam(browser) {
   check(under > 16, `your track leaves the drums out: what is left of them is ${under.toFixed(1)} dB under your playing (the microphone heard them about 2 dB over it)`);
 }
 
+/** Jam 6: Practice my timing. The fake guitar's beat lands anywhere against the drums', so this checks that it all works, not a score. */
+async function practiceJam(browser) {
+  const name = 'phone-practice';
+  console.log(`\n== ${name} (390x844, practice at ${BPM} BPM)`);
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  await page.addInitScript((s) => localStorage.setItem('strummer-drummer:settings:v1', JSON.stringify(s)), { machineBpm: BPM });
+  await page.goto(url, { waitUntil: 'networkidle' });
+  check((await page.textContent('#btn-practice')).includes(`${BPM} BPM`), 'Practice is on the start screen, at the drum machine tempo');
+  await page.click('#btn-practice');
+  check(await waitFor(page, 'body[data-state="playing"]', 10000), 'Practice starts the drums');
+  check(await waitFor(page, '#timing', 3000), 'the timing needle shows');
+  check(!(await page.isVisible('#mic-meter')), "in the mic bar's place");
+  check((await page.textContent('#now-playing')).includes('practice'), `now playing: ${await page.textContent('#now-playing')}`);
+  await page.evaluate(() => {
+    window.__hits = 0;
+    new MutationObserver(() => window.__hits++).observe(document.querySelector('#tm-dot'), { attributes: true, attributeFilter: ['style'] });
+  });
+  await page.waitForTimeout(9000);
+  const hits = await page.evaluate(() => window.__hits);
+  check(hits >= 10, `the needle moves with the strums (${hits} in 9 s)`);
+  const lay = await page.evaluate(() => ({ sh: document.scrollingElement.scrollHeight, h: innerHeight }));
+  check(lay.sh <= lay.h + 1, `the jam still fits the screen (${lay.sh} px tall, screen ${lay.h})`);
+  await page.screenshot({ path: `${out}/${name}-1-playing.png` });
+  await page.click('#btn-stop');
+  check(await waitFor(page, '#practice-result', 15000), 'the review shows your timing');
+  const res = await page.$eval('#practice-result', (el) => ({
+    on: el.querySelector('#pr-on').textContent,
+    lean: `${el.querySelector('#pr-lean').textContent} (${el.querySelector('#pr-lean-label').textContent})`,
+    spread: el.querySelector('#pr-spread').textContent,
+    bars: el.querySelectorAll('#pr-chart rect').length,
+    note: el.querySelector('#pr-note').textContent,
+  }));
+  check(/^\d+%$/.test(res.on) && res.bars >= 3, `on the beat ${res.on}, ${res.lean}, wander ${res.spread}, ${res.bars} bars charted`);
+  console.log(`       "${res.note}"`);
+  await page.screenshot({ path: `${out}/${name}-2-review.png`, fullPage: true });
+  check(errors.length === 0, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
+  await ctx.close();
+}
+
 /** Where the recording starts in the fake microphone's file (which loops), in seconds. */
 function startInSource(rec, src, sr) {
   const hop = Math.round(sr * 0.005);
@@ -671,6 +716,7 @@ try {
   if (!only || only.includes('phone')) await phoneJam(guitarBrowser);
   if (!only || only.includes('laptop')) await laptopJam(guitarBrowser);
   if (!only || only.includes('extras')) await extras(guitarBrowser);
+  if (!only || only.includes('practice')) await practiceJam(guitarBrowser);
 } finally {
   await guitarBrowser.close();
 }

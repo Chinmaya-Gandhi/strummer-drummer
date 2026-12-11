@@ -8,6 +8,7 @@ import type { StepInfo } from '../audio/scheduler';
 import type { RecFormat, RecordedTrack, RecTracks } from '../audio/mixdown';
 import { BeatLossDetector, EnergyFollower, PresenceMonitor, TempoFollower, entryAfterGo, fitGrid, median, type GoEntry, type GoReading } from './follow';
 import { saveSettings, type Settings } from '../settings';
+import { PracticeScore, type PracticeResult } from './practice';
 
 export type JamState = 'idle' | 'starting' | 'countdown' | 'listening' | 'playing' | 'paused' | 'resuming' | 'saving' | 'review';
 
@@ -31,6 +32,8 @@ export interface JamInfo {
   chorus: boolean;
   /** A drum machine: a set tempo, nothing followed. */
   machine: boolean;
+  /** Practice: a drum machine that times each strum against the beat. */
+  practice: boolean;
 }
 
 export interface Recording {
@@ -127,6 +130,9 @@ export class JamController {
   onEstimate: (bpm: number) => void = () => {};
   onInfo: (info: JamInfo) => void = () => {};
   onMessage: (text: string) => void = () => {};
+  /** Practice: each strum's offset from the beat (seconds; below zero is early). */
+  onTiming: (offset: number) => void = () => {};
+  private practice: PracticeScore | null = null;
   onError: (err: Error) => void = () => {};
 
   constructor(public settings: Settings) {
@@ -214,6 +220,7 @@ export class JamController {
     if (this.state !== 'idle' && this.state !== 'review') return null;
     const run = ++this.run;
     this.machine = false;
+    this.practice = null;
     this.recording = null;
     this.setState('starting');
     await this.closing;
@@ -267,11 +274,13 @@ export class JamController {
    * pickup fill takes the last beat). Nothing is listened for or followed;
    * Listen again turns it into a jam that follows the player.
    */
-  async startMachine(bpm: number): Promise<void> {
+  /** The drum machine at `bpm`; with practice, it also times each strum against the beat. */
+  async startMachine(bpm: number, practice = false): Promise<void> {
     const run = await this.open(true);
     if (run === null) return;
     const ctx = this.engine.ctx!;
     this.machine = true;
+    this.practice = practice ? new PracticeScore() : null;
     this.jamStart = ctx.currentTime;
     this.engine.startRecording({ format: this.settings.format, tracks: this.settings.tracks, delaySec: this.rt });
     this.setFinale(null);
@@ -581,6 +590,10 @@ export class JamController {
           } else if (this.state === 'playing') {
             this.barOnsets++;
             this.followOnset(e.onset.time, e.onset.rel);
+            if (this.practice && this.machine) {
+              const off = this.practice.onset(e.onset.time);
+              if (off !== null) this.onTiming(off);
+            }
           }
           break;
         case 'estimate':
@@ -728,6 +741,7 @@ export class JamController {
     this.steps.push(s);
     if (this.steps.length > 400) this.steps.splice(0, this.steps.length - 400);
     if (s.step % s.stepsPerBeat === 0) {
+      this.practice?.beat(s.gridTime, s.period, s.stepsPerBeat, s.bar);
       this.beats.push({ time: s.gridTime, period: s.period });
       if (this.beats.length > 24) this.beats.shift();
     }
@@ -860,7 +874,13 @@ export class JamController {
       detected: this.detected,
       chorus: d.chorus,
       machine: this.machine,
+      practice: this.machine && this.practice !== null,
     });
+  }
+
+  /** Practice mode's score of the last jam (null when it wasn't practice). */
+  practiceResult(): PracticeResult | null {
+    return this.practice?.result() ?? null;
   }
 
   // ---- Live controls ----
