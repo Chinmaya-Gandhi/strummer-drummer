@@ -793,7 +793,9 @@ export function startApp(jam: JamController): void {
         }
         if (step.bar >= 0 && !enteredBar) {
           enteredBar = true;
-          baseHint = jam.machine
+          baseHint = lastInfo?.practice
+            ? 'Practice: each strum shows on the needle, early or late. Stop for your score.'
+            : jam.machine
             ? 'Drum machine: the tempo stays put. Listen again to follow your playing.'
             : s.energy === 'auto'
               ? 'Dig in for more groove, ease off to calm it.'
