@@ -620,6 +620,7 @@ export function startApp(jam: JamController): void {
     }
     if (demo.paused) void demo.play().catch(() => toast("The demo couldn't play here.", true));
     else demo.pause();
+    showDemo();
   });
   for (const sel of ['#btn-start', '#btn-machine', '#favs']) $(sel).addEventListener('click', () => demo?.pause());
   jam.onError = (err) => showError(err);

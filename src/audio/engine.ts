@@ -167,7 +167,7 @@ export class AudioEngine {
     this.encoder.postMessage({ type: 'port', port: r.port2 } satisfies EncoderCommand, [r.port2]);
 
     const track = stream?.getAudioTracks()[0];
-    const lat = (track?.getSettings() as MediaTrackSettings & { latency?: number }).latency;
+    const lat = (track?.getSettings() as (MediaTrackSettings & { latency?: number }) | undefined)?.latency;
     if (typeof lat === 'number' && lat > 0 && lat < 0.3) this.inputLatency = lat;
     track?.addEventListener('ended', () => this.onMicLost());
 

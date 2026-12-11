@@ -653,11 +653,14 @@ async function extras(browser) {
   const said = (await p2.textContent('#toast')).trim();
   check(/blocked/i.test(said) && /Drum machine/.test(said), `a blocked mic says so and points to the drum machine ("${said}")`);
   await p2.click('#btn-machine');
-  check(await waitFor(p2, 'body[data-state="playing"]', 8000), 'the drum machine plays without the mic');
+  const alone = await waitFor(p2, 'body[data-state="playing"]', 8000);
+  check(alone, `the drum machine plays without the mic${alone ? '' : ` (it says "${(await p2.textContent('#toast')).trim()}")`}`);
   await p2.waitForTimeout(2500);
   await p2.screenshot({ path: `${out}/${name}-4-no-mic.png` });
-  await p2.click('#btn-stop');
-  check(await waitFor(p2, 'body[data-state="review"]', 15000), 'and stops to a recording of the drums');
+  if (alone) {
+    await p2.click('#btn-stop');
+    check(await waitFor(p2, 'body[data-state="review"]', 15000), 'and stops to a recording of the drums');
+  }
   check(errs2.length === 0, `no page errors without a mic${errs2.length ? ': ' + errs2.join(' | ') : ''}`);
   await noMic.close();
 }
